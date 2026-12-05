@@ -654,15 +654,16 @@ test('the hellos stop when the helper process ends', async ($, on) => {
   expect(engine.posted.length).toBe(before)
 })
 
-const SPLIT = (terminal: string): string[] => ['herdr-app', 'do', 'pane.split', JSON.stringify({ direction: 'right', pane: TERMINAL_PANE, mod: 'campfire', props: { terminal } })]
+const { chatMod: CHAT_MOD, chatLabel: CHAT_LABEL, chatProps: CHAT_PROPS } = SAVED_CONVERSATION
+const SPLIT = (): string[] => ['herdr-app', 'do', 'pane.split', JSON.stringify({ direction: 'right', pane: TERMINAL_PANE, mod: CHAT_MOD, props: CHAT_PROPS })]
 
 test("in a herdr terminal the session's start opens the chat beside it: herdr splits the terminal's pane with campfire, the terminal's address in its props, and the terminal's label names the chat's pane", async ($, on) => {
   const terminal = SAVED_CONVERSATION.terminal
   const { ran, labels, logged, settle } = session(on, { HC_TERMINAL_ID: terminal })
   await $.session.start(start)
   await settle()
-  expect(ran).toEqual([['hc', 'get', terminal, '--json'], ['herdr-app', 'ls'], SPLIT(terminal), ['hc', 'label', terminal, `campfire.chat=${CHAT_PANE}`]])
-  expect(labels).toEqual({ 'campfire.chat': CHAT_PANE })
+  expect(ran).toEqual([['hc', 'get', terminal, '--json'], ['herdr-app', 'ls'], SPLIT(), ['hc', 'label', terminal, `${CHAT_LABEL}=${CHAT_PANE}`]])
+  expect(labels).toEqual({ [CHAT_LABEL]: CHAT_PANE })
   expect(shown(logged)).toEqual([])
 })
 
@@ -674,7 +675,7 @@ test('a session started again in a terminal whose chat is open opens no second o
   await $.session.end({ reason: 'other', sessionId: '0b6c1f2e', resume: {} } as never)
   await $.session.start(start)
   await settle()
-  expect(ran.filter((argv) => argv[2] === 'pane.split')).toEqual([SPLIT(terminal)])
+  expect(ran.filter((argv) => argv[2] === 'pane.split')).toEqual([SPLIT()])
   expect(ran.filter((argv) => argv[2] === 'pane.close')).toEqual([])
 })
 
@@ -699,7 +700,7 @@ test('a split herdr refuses leaves one line in the terminal saying why', async (
   const { ran, logged, settle } = session(on, { HC_TERMINAL_ID: terminal }, { runs: refusing })
   await $.session.start(start)
   await settle()
-  expect(ran.at(-1)).toEqual(SPLIT(terminal))
+  expect(ran.at(-1)).toEqual(SPLIT())
   expect(shown(logged)).toEqual(['campfire-claude: Der Chat öffnete sich nicht: no pane "p4f1a"'])
 })
 
@@ -733,17 +734,28 @@ test("ending the session closes its chat and frees the terminal's label; /clear 
   ran.length = 0
   await $.session.end(end)
   await settle()
-  expect(ran).toEqual([['hc', 'get', terminal, '--json'], ['herdr-app', 'do', 'pane.close', JSON.stringify({ pane: CHAT_PANE })], ['hc', 'label', terminal, 'campfire.chat=']])
+  expect(ran).toEqual([['hc', 'get', terminal, '--json'], ['herdr-app', 'do', 'pane.close', JSON.stringify({ pane: CHAT_PANE })], ['hc', 'label', terminal, `${CHAT_LABEL}=`]])
   expect(labels).toEqual({})
 })
 
 test("where herdr cannot close the chat the terminal's label stays, so the chat that comes back with herdr serves the next session", async ($, on) => {
   const terminal = SAVED_CONVERSATION.terminal
   const down = (argv: readonly string[]): Ran | undefined => (argv[2] === 'pane.close' ? { exitCode: 1, stdout: '', stderr: 'herdr-app: no Herdr is running' } : undefined)
-  const { labels, logged, settle } = session(on, { HC_TERMINAL_ID: terminal }, { runs: down, labels: { 'campfire.chat': CHAT_PANE } })
+  const { labels, logged, settle } = session(on, { HC_TERMINAL_ID: terminal }, { runs: down, labels: { [CHAT_LABEL]: CHAT_PANE } })
   await $.session.start(start)
   await $.session.end(end)
   await settle()
-  expect(labels).toEqual({ 'campfire.chat': CHAT_PANE })
+  expect(labels).toEqual({ [CHAT_LABEL]: CHAT_PANE })
+  expect(shown(logged)).toEqual([])
+})
+
+test("a chat herdr no longer has frees the terminal's label at the session's end, so the next session opens a new one", async ($, on) => {
+  const gone = (argv: readonly string[]): Ran | undefined =>
+    argv[2] === 'pane.close' ? { exitCode: 1, stdout: JSON.stringify({ error: `no pane "${CHAT_PANE}"` }) } : undefined
+  const { labels, logged, settle } = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { runs: gone, labels: { [CHAT_LABEL]: CHAT_PANE } })
+  await $.session.start(start)
+  await $.session.end(end)
+  await settle()
+  expect(labels).toEqual({})
   expect(shown(logged)).toEqual([])
 })
