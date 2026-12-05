@@ -767,11 +767,12 @@ start holds it, or the file's whole `start`; the rest of `sources.azure` is read
 ## campfire
 
 campfire shows the conversation of a Claude Code session in a herdr terminal as a chat in a pane beside the terminal:
-your messages as bubbles, the answers' text as Markdown, an answer and the thinking before it as they are written, and a
-small fire while the session works; tool steps, images and a text field come later. It reads no session files itself:
-the Claude Code mod campfire-claude starts a helper process with each interactive Claude Code session in a herdr
-terminal, which serves the session's conversation on `127.0.0.1` and writes its address and a token into the terminal's
-label `campfire`; the chat asks that address with herdr's `fetch`, the token in a request header.
+your messages as bubbles, the answers' text as Markdown, an answer and the thinking before it as they are written (a
+thinking's text only where Claude Code's settings set `showThinkingSummaries` to `true`), and a small fire while the
+session works; tool steps, images and a text field come later. It reads no session files itself: the Claude Code mod
+campfire-claude starts a helper process with each interactive Claude Code session in a herdr terminal, which serves the
+session's conversation on `127.0.0.1` and writes its address and a token into the terminal's label `campfire`; the chat
+asks that address with herdr's `fetch`, the token in a request header.
 
 campfire is in beta: what it shows and how it behaves may still change between releases.
 
@@ -787,7 +788,8 @@ campfire is in beta: what it shows and how it behaves may still change between r
    herdr's command palette, or `herdr-app do pane.split --direction right --mod campfire`. The chat keeps that terminal
    while it stays open; a `terminal` in its props (`{ "terminal": "t7" }`) names another.
 4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows
-   ([RECIPE.md](mods/campfire/RECIPE.md), "Settings").
+   ([RECIPE.md](mods/campfire/RECIPE.md), "Settings"); a thinking has text only where Claude Code's settings set
+   `showThinkingSummaries` to `true`.
 
 What it reaches: the chat asks `127.0.0.1` with `fetch`, reads its settings file and runs no programs; campfire-claude
 runs the helper with `node` and reports to it on `127.0.0.1`; the helper reads the session's transcript and runs herdr's

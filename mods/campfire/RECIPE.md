@@ -51,9 +51,9 @@ Its text needs Claude Code's setting `showThinkingSummaries`.
 ## How it behaves
 
 - The chat belongs to the terminal its props name (`{ "terminal": "t7" }`); without one, to the terminal that has the
-  keyboard when the chat first draws, or where its own pane has the keyboard then, as after `pane.split`, to the
-  terminal of the pane before it in its tab; for as long as the pane stays open. "Chat öffnen" in herdr's command
-  palette opens it so, to the right of the focused pane.
+  keyboard when the chat first draws, or where a campfire pane has the keyboard then (its own, after `pane.split`), to
+  the terminal of the pane before that one in its tab; for as long as the pane stays open. "Chat öffnen" in herdr's
+  command palette opens it so, to the right of the focused pane.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
