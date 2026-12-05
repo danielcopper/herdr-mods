@@ -1,1 +1,7 @@
-{ "place": "none", "title": "Chat" }
+{
+  "place": "none",
+  "title": "Chat",
+  "palette": [
+    { "title": "Chat öffnen", "command": "pane.split", "args": { "direction": "right", "mod": "campfire" }, "words": "claude" }
+  ]
+}
