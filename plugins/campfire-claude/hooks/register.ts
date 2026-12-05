@@ -13,6 +13,10 @@ type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
 const TOKEN_HEADER = 'x-campfire-token'
 const RETRY_MS = 5000
+const CHAT_MOD = 'campfire'
+const CHAT_LABEL = 'campfire.chat'
+// `other` also ends a restart inside the process; after a signal the chat follows its terminal's pane anyway.
+const KEEPS_CHAT = new Set(['clear', 'resume', 'other'])
 let reportTo: Helper | null = null
 let pending: Report[] = []
 let sending = false
@@ -146,6 +150,66 @@ async function transcriptOf($: EngineInterface, given?: string): Promise<string 
   }
 }
 
+async function chatPaneOf($: EngineInterface, terminal: string): Promise<string | null> {
+  const got = await $.process.run(['hc', 'get', terminal, '--json'])
+  if (got.exitCode !== 0) throw new Error(lastLine(got.stderr || got.stdout) || `hc get: exit ${got.exitCode}`)
+  const pane: unknown = JSON.parse(got.stdout)?.labels?.[CHAT_LABEL]
+  return typeof pane === 'string' && pane ? pane : null
+}
+
+type Listing = { spaces?: { tabs?: { terminals?: { terminal?: string; pane?: string }[] }[] }[] }
+function paneOf(listing: Listing, terminal: string): string | null {
+  for (const space of listing.spaces ?? []) {
+    for (const tab of space.tabs ?? []) {
+      const found = tab.terminals?.find((t) => t.terminal === terminal)
+      if (found?.pane) return found.pane
+    }
+  }
+  return null
+}
+
+function herdrSaid(output: string): string {
+  try {
+    const error: unknown = JSON.parse(output)?.error
+    if (typeof error === 'string') return error
+  } catch {
+    // Not herdr's answer.
+  }
+  return lastLine(output)
+}
+
+// The label says the terminal's chat is open, so a session started again in it opens no second one.
+async function openChat($: EngineInterface, terminal: string): Promise<void> {
+  try {
+    if (await chatPaneOf($, terminal)) return
+    const listed = await $.process.run(['herdr-app', 'ls'])
+    if (listed.exitCode !== 0) {
+      $.ui.log(`campfire-claude: herdr-app ls: ${herdrSaid(listed.stdout || listed.stderr)}`, { to: 'debug' })
+      return
+    }
+    const pane = paneOf(JSON.parse(listed.stdout) as Listing, terminal)
+    if (!pane) return
+    const split = await $.process.run(['herdr-app', 'do', 'pane.split', JSON.stringify({ direction: 'right', pane, mod: CHAT_MOD, props: { terminal } })])
+    if (split.exitCode !== 0) throw new Error(herdrSaid(split.stdout || split.stderr))
+    const chat: unknown = JSON.parse(split.stdout)?.pane
+    if (typeof chat === 'string' && chat) await $.process.run(['hc', 'label', terminal, `${CHAT_LABEL}=${chat}`])
+  } catch (e) {
+    $.ui.log(`campfire-claude: Der Chat öffnete sich nicht: ${messageOf(e)}`)
+  }
+}
+
+async function closeChat($: EngineInterface, terminal: string): Promise<void> {
+  try {
+    const pane = await chatPaneOf($, terminal)
+    if (!pane) return
+    const closed = await $.process.run(['herdr-app', 'do', 'pane.close', JSON.stringify({ pane })])
+    if (closed.exitCode !== 0) throw new Error(herdrSaid(closed.stdout || closed.stderr))
+    await $.process.run(['hc', 'label', terminal, `${CHAT_LABEL}=`])
+  } catch (e) {
+    $.ui.log(`campfire-claude: the chat did not close: ${messageOf(e)}`, { to: 'debug' })
+  }
+}
+
 function serve($: EngineInterface, terminal: string, transcript: string): void {
   if (transcript === servedTranscript) return
   stopHelpers()
@@ -251,6 +315,7 @@ export const register: Register = (on) => {
     const terminal = await $.env.get('HC_TERMINAL_ID')
     servedTerminal = terminal && e.isInteractive ? terminal : null
     if (servedTerminal) {
+      void openChat($, servedTerminal)
       const transcript = await transcriptOf($)
       if (transcript && servedTerminal) serve($, servedTerminal, transcript)
     }
@@ -267,8 +332,9 @@ export const register: Register = (on) => {
     return started
   }).catch((_$, e, next) => next(e))
 
-  on('session.end', (_$, e, next) => {
+  on('session.end', async ($, e, next) => {
     stopHelpers()
+    if (servedTerminal && !KEEPS_CHAT.has(e.reason)) await closeChat($, servedTerminal)
     return next(e)
   })
 

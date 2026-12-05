@@ -16,8 +16,11 @@ type Child = { refused?: string; exits?: { stderr: string; code: number | null; 
 declare function setTimeout(handler: () => void, ms: number): unknown
 
 type Posted = { url: string; headers: Record<string, string> | undefined; seq: unknown; events: Record<string, unknown>[] }
+type Ran = { exitCode: number; stdout: string; stderr?: string }
 type Engine = {
   spawned: Spawned[]
+  ran: string[][]
+  labels: Record<string, string>
   logged: { text: string; to: string }[]
   transcript: { path: string }
   posted: Posted[]
@@ -39,6 +42,8 @@ type Options = {
   fetched?: (url: string) => unknown
   time?: { now: number; fails?: boolean }
   status?: { now: string }
+  labels?: Record<string, string>
+  runs?: (argv: readonly string[]) => Ran | undefined
 }
 function session(
   on: On,
@@ -49,9 +54,12 @@ function session(
     fetched = () => ({ value: { status: 200, ok: true, headers: {}, text: '{}' } }),
     time,
     status = { now: 'idle' },
+    labels = {},
+    runs = () => undefined,
   }: Options = {},
 ): Engine {
   const spawned: Spawned[] = []
+  const ran: string[][] = []
   const logged: { text: string; to: string }[] = []
   const posted: Posted[] = []
   const transcript = { path: TRANSCRIPT }
@@ -83,6 +91,11 @@ function session(
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('process.hookEnv', () => hookEnv() as never)
+  on('process.run', (_$, e) => {
+    ran.push([...e.argv])
+    const answer = runs(e.argv) ?? herdr(e.argv, variables.HC_TERMINAL_ID ?? '', labels)
+    return { value: { stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...answer } } as never
+  })
   on('ui.log', (_$, e) => (logged.push({ text: e.text, to: e.to }), { value: null }) as never)
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
@@ -107,7 +120,28 @@ function session(
     }
     return { value: { code: null, signal: 'SIGTERM' } }
   })
-  return { spawned, logged, transcript, posted, settle, clock }
+  return { spawned, ran, labels, logged, transcript, posted, settle, clock }
+}
+
+// hc and herdr-app as a running herdr answers them: the terminal in a pane
+// of its own, `labels` its labels, a split giving the chat pane CHAT_PANE.
+const TERMINAL_PANE = 'p4f1a'
+const CHAT_PANE = 'p9c2e'
+function herdr(argv: readonly string[], terminal: string, labels: Record<string, string>): Ran {
+  const [program, command, ...rest] = argv
+  if (program === 'hc' && command === 'get') return { exitCode: 0, stdout: JSON.stringify({ address: terminal, labels }) }
+  if (program === 'hc' && command === 'label') {
+    const [key, value] = rest[1]!.split('=') as [string, string]
+    if (value) labels[key] = value
+    else delete labels[key]
+    return { exitCode: 0, stdout: '' }
+  }
+  if (program === 'herdr-app' && command === 'ls') {
+    return { exitCode: 0, stdout: JSON.stringify({ spaces: [{ id: 'w1', tabs: [{ id: 'c1', terminals: [{ terminal: 't9', pane: 'p1' }, { terminal, pane: TERMINAL_PANE }] }] }] }) }
+  }
+  if (program === 'herdr-app' && rest[0] === 'pane.split') return { exitCode: 0, stdout: JSON.stringify({ pane: CHAT_PANE, terminal: null }) }
+  if (program === 'herdr-app' && rest[0] === 'pane.close') return { exitCode: 0, stdout: '{}' }
+  return { exitCode: 127, stdout: '', stderr: `${program}: not found` }
 }
 
 // A helper process that names `address` on stdout, the line in two pieces.
@@ -618,4 +652,98 @@ test('the hellos stop when the helper process ends', async ($, on) => {
   await engine.clock!.advance(30000)
   expect(before).toBe(1)
   expect(engine.posted.length).toBe(before)
+})
+
+const SPLIT = (terminal: string): string[] => ['herdr-app', 'do', 'pane.split', JSON.stringify({ direction: 'right', pane: TERMINAL_PANE, mod: 'campfire', props: { terminal } })]
+
+test("in a herdr terminal the session's start opens the chat beside it: herdr splits the terminal's pane with campfire, the terminal's address in its props, and the terminal's label names the chat's pane", async ($, on) => {
+  const terminal = SAVED_CONVERSATION.terminal
+  const { ran, labels, logged, settle } = session(on, { HC_TERMINAL_ID: terminal })
+  await $.session.start(start)
+  await settle()
+  expect(ran).toEqual([['hc', 'get', terminal, '--json'], ['herdr-app', 'ls'], SPLIT(terminal), ['hc', 'label', terminal, `campfire.chat=${CHAT_PANE}`]])
+  expect(labels).toEqual({ 'campfire.chat': CHAT_PANE })
+  expect(shown(logged)).toEqual([])
+})
+
+test('a session started again in a terminal whose chat is open opens no second one, after a restart inside the process too', async ($, on) => {
+  const terminal = SAVED_CONVERSATION.terminal
+  const { ran, settle } = session(on, { HC_TERMINAL_ID: terminal })
+  await $.session.start(start)
+  await settle()
+  await $.session.end({ reason: 'other', sessionId: '0b6c1f2e', resume: {} } as never)
+  await $.session.start(start)
+  await settle()
+  expect(ran.filter((argv) => argv[2] === 'pane.split')).toEqual([SPLIT(terminal)])
+  expect(ran.filter((argv) => argv[2] === 'pane.close')).toEqual([])
+})
+
+test('outside a herdr terminal the session opens no chat', async ($, on) => {
+  const outside = session(on, {})
+  await $.session.start(start)
+  await outside.settle()
+  expect(outside.ran).toEqual([])
+})
+
+test('a run with no person at the prompt opens no chat, in a herdr terminal too', async ($, on) => {
+  const { ran, settle } = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal })
+  await $.session.start({ ...start, surface: null, isInteractive: false })
+  await settle()
+  expect(ran).toEqual([])
+})
+
+test('a split herdr refuses leaves one line in the terminal saying why', async ($, on) => {
+  const terminal = SAVED_CONVERSATION.terminal
+  const refusing = (argv: readonly string[]): Ran | undefined =>
+    argv[2] === 'pane.split' ? { exitCode: 1, stdout: JSON.stringify({ error: 'no pane "p4f1a"' }) } : undefined
+  const { ran, logged, settle } = session(on, { HC_TERMINAL_ID: terminal }, { runs: refusing })
+  await $.session.start(start)
+  await settle()
+  expect(ran.at(-1)).toEqual(SPLIT(terminal))
+  expect(shown(logged)).toEqual(['campfire-claude: Der Chat öffnete sich nicht: no pane "p4f1a"'])
+})
+
+test('where herdr is not running the session opens no chat, and the terminal says nothing', async ($, on) => {
+  const down = (argv: readonly string[]): Ran | undefined => (argv[0] === 'herdr-app' ? { exitCode: 1, stdout: '', stderr: 'herdr-app: no Herdr is running' } : undefined)
+  const { ran, logged, settle } = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { runs: down })
+  await $.session.start(start)
+  await settle()
+  expect(ran.map((argv) => argv.slice(0, 2))).toEqual([['hc', 'get'], ['herdr-app', 'ls']])
+  expect(shown(logged)).toEqual([])
+})
+
+test('a terminal herdr shows in no pane gets no chat', async ($, on) => {
+  const elsewhere = (argv: readonly string[]): Ran | undefined =>
+    argv[1] === 'ls' ? { exitCode: 0, stdout: JSON.stringify({ spaces: [{ id: 'w1', tabs: [{ id: 'c1', terminals: [{ terminal: 't9', pane: 'p1' }] }] }] }) } : undefined
+  const { ran, logged, settle } = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { runs: elsewhere })
+  await $.session.start(start)
+  await settle()
+  expect(ran.map((argv) => argv.slice(0, 2))).toEqual([['hc', 'get'], ['herdr-app', 'ls']])
+  expect(shown(logged)).toEqual([])
+})
+
+test("ending the session closes its chat and frees the terminal's label; /clear and /resume keep it", async ($, on) => {
+  const terminal = SAVED_CONVERSATION.terminal
+  const { ran, labels, settle } = session(on, { HC_TERMINAL_ID: terminal })
+  await $.session.start(start)
+  await settle()
+  for (const reason of ['clear', 'resume']) await $.session.end({ reason, sessionId: '0b6c1f2e', resume: {} } as never)
+  await settle()
+  expect(ran.filter((argv) => argv[2] === 'pane.close')).toEqual([])
+  ran.length = 0
+  await $.session.end(end)
+  await settle()
+  expect(ran).toEqual([['hc', 'get', terminal, '--json'], ['herdr-app', 'do', 'pane.close', JSON.stringify({ pane: CHAT_PANE })], ['hc', 'label', terminal, 'campfire.chat=']])
+  expect(labels).toEqual({})
+})
+
+test("where herdr cannot close the chat the terminal's label stays, so the chat that comes back with herdr serves the next session", async ($, on) => {
+  const terminal = SAVED_CONVERSATION.terminal
+  const down = (argv: readonly string[]): Ran | undefined => (argv[2] === 'pane.close' ? { exitCode: 1, stdout: '', stderr: 'herdr-app: no Herdr is running' } : undefined)
+  const { labels, logged, settle } = session(on, { HC_TERMINAL_ID: terminal }, { runs: down, labels: { 'campfire.chat': CHAT_PANE } })
+  await $.session.start(start)
+  await $.session.end(end)
+  await settle()
+  expect(labels).toEqual({ 'campfire.chat': CHAT_PANE })
+  expect(shown(logged)).toEqual([])
 })
