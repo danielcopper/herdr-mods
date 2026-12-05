@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,12 +21,12 @@ fakeHerdr("__chatHost");
 const chat = await import(pathToFileURL(mainPath).href);
 
 // The fake herdr: fetch calls wait until a test answers them; terminals() is
-// `terminalList`, focused() `focus`, panes() `paneList`, props() `copyProps`, theme()
+// `terminalList`, focused() `focus`, props() `copyProps`, theme()
 // `colors`, settings() `{ zoom }`, readTextFile() of the chat's settings
 // file `settingsText` (an Error: it rejects with it); each a test may change.
 const APP_HOME = "/home/sample-user/.config/herdr-app";
 const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
-function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal = SAVED_CONVERSATION.terminal, focus = { terminal: "t9" }, panes = [], labels = {}, zoom = 1, colors = copperTheme("dark"), settingsText = null } = {}) {
+function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal = SAVED_CONVERSATION.terminal, focus = { terminal: "t9" }, labels = {}, zoom = 1, colors = copperTheme("dark"), settingsText = null } = {}) {
   const calls = [];
   const host = {
     calls,
@@ -41,7 +41,6 @@ function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal 
     image: (path) => Object.assign(element("image"), { path }),
     copyProps: props,
     focus,
-    paneList: panes,
     zoom,
     colors,
     terminalList: [
@@ -56,7 +55,6 @@ function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal 
     },
     terminals: () => host.terminalList,
     focused: () => host.focus,
-    panes: () => host.paneList,
     props: () => host.copyProps,
     settings: () => ({ zoom: host.zoom }),
     theme: () => host.colors,
@@ -440,28 +438,6 @@ test("without a terminal in its props the chat belongs to the terminal that has 
   host.terminalList[1].labels[LABEL] = OTHER;
   await cx.tick();
   assert.deepEqual(host.calls.map(asked), [askOf(ADDRESS), askOf(ADDRESS).replace(" ", "?version=1 ")], "nothing asked of t9's helper");
-});
-
-test('"Chat öffnen" in herdr\'s command palette opens the chat to the right of the focused pane', () => {
-  const mod = JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8"));
-  assert.deepEqual(mod.palette, [{ title: "Chat öffnen", command: "pane.split", args: { direction: "right", mod: "campfire" }, words: "claude" }]);
-});
-
-test("opened by pane.split, which gives the new chat pane the keyboard, the chat belongs to the terminal of the pane it was split from: the one before it in its tab", async () => {
-  const split = (before) => [
-    { pane: "p1", terminal: "t9", tab: "tb1" },
-    before,
-    { pane: "p3", terminal: null, mod: "campfire", tab: "tb1" },
-    { pane: "p4", terminal: "t5", tab: "tb2" },
-  ];
-  const focus = { space: "s1", tab: "tb1", pane: "p3", terminal: null };
-  const { host } = await openChat({ props: null, focus, panes: split({ pane: "p2", terminal: SAVED_CONVERSATION.terminal, tab: "tb1" }) });
-  assert.deepEqual(host.calls.map(asked), [askOf(ADDRESS)]);
-  const said = (view) => textOf(byId(view.render(), "campfire-notice"));
-  const fromChat = await openChat({ props: null, focus, panes: split({ pane: "p2", terminal: null, mod: "campfire", tab: "tb1" }) });
-  assert.equal(said(fromChat.view), chat.NOTICES.noTerminal, "split from another chat");
-  const otherMod = await openChat({ props: null, focus: { ...focus, pane: "p2" }, panes: split({ pane: "p2", terminal: null, mod: "files", tab: "tb1" }) });
-  assert.equal(said(otherMod.view), chat.NOTICES.noTerminal, "another mod's pane has the keyboard");
 });
 
 test("the chat says when it has no terminal, when its terminal has no helper process, while it loads, when the helper cannot be reached or does not answer in time, and when the conversation is empty", async () => {

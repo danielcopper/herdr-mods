@@ -58,13 +58,12 @@ lasso runs inside the herdr app as a mod, with the rights herdr gives a mod, and
 campfire runs inside the herdr app as a mod; campfire-claude runs inside Claude Code as a plugin. Neither holds
 credentials.
 
-- **campfire** reads herdr's terminal labels and, as it opens, herdr's panes (to find the terminal of the pane it was
-  opened beside), and asks, with herdr's `fetch`, the helper process the label `campfire` on its terminal names: it
-  takes the label only in the form `http://127.0.0.1:<port>#<token>`, asks only `http://127.0.0.1:<port>/conversation`
-  (with `?version=<n>`), and sends the token in the request header `x-campfire-token`; a terminal of another machine it
-  leaves alone. It runs no programs, reads only its own settings file (`campfire/settings.json` in herdr's configuration
-  folder), writes no files and keeps nothing. An answer is drawn by herdr's TextView without its images, which are never
-  loaded, as lasso draws a description.
+- **campfire** reads herdr's terminal labels and asks, with herdr's `fetch`, the helper process the label `campfire` on
+  its terminal names: it takes the label only in the form `http://127.0.0.1:<port>#<token>`, asks only
+  `http://127.0.0.1:<port>/conversation` (with `?version=<n>`), and sends the token in the request header
+  `x-campfire-token`; a terminal of another machine it leaves alone. It runs no programs, reads only its own settings
+  file (`campfire/settings.json` in herdr's configuration folder), writes no files and keeps nothing. An answer is drawn
+  by herdr's TextView without its images, which are never loaded, as lasso draws a description.
 - **campfire-claude** starts, with each interactive Claude Code session in a herdr terminal, its helper process
   (`node`), with the session's environment, and a new one, the old one stopped, for the new conversation after `/clear`,
   `/resume`, a branch or a restart inside the process, never after a compaction; the session's end (`/exit` too) stops

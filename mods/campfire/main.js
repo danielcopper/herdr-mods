@@ -2,7 +2,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { Scrollbar, TextView, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, focused, home, panes, props, readTextFile, settings, terminals, theme } from "herdr";
+import { appHome, focused, home, props, readTextFile, settings, terminals, theme } from "herdr";
 
 // ==== src/campfire/conversation.js ====
 
@@ -669,14 +669,6 @@ export const NOTICES = {
 
 const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
 
-// herdr's pane.split {mod} (src/model.rs split_with, v0.1.20) focuses the new pane and puts it right after the one it split.
-function terminalAtOpen(focus) {
-  if (!focus || focus.terminal) return focus?.terminal ?? null;
-  const tab = panes().filter((p) => p.tab === focus.tab);
-  const at = tab.findIndex((p) => p.pane === focus.pane);
-  return at > 0 && tab[at].mod === "campfire" ? tab[at - 1].terminal : null;
-}
-
 function utf8Length(code) {
   if (code < 0x80) return 1;
   if (code < 0x800) return 2;
@@ -692,7 +684,7 @@ const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > S
 
 export default class Campfire extends View {
   init(_props, cx) {
-    this.terminal = props()?.terminal ?? terminalAtOpen(focused());
+    this.terminal = props()?.terminal ?? focused()?.terminal ?? null;
     this.address = null;
     this.status = this.terminal ? "noHelper" : "noTerminal";
     this.reason = "";
