@@ -8,6 +8,8 @@ import { firstLine } from "../../lib/text.js";
 
 export const PAIR_WAIT_MS = 100;
 export const CLOSE_WAIT_MS = 10;
+// herdr cancels close() 250 ms after it starts it: the rest is for the read under way and the notification.
+export const CLOSE_GIVE_UP_MS = 150;
 export const PAIR_BACKOFF_WATCHES = 30;
 export const WAITING_ROUNDS = 3;
 // Long enough for the helper process of a restart inside the process, /clear or /resume to name itself again.
@@ -120,13 +122,14 @@ export class PairKeeper {
   // herdr has removed a closed chat's pane first; on quit it is still there.
   async close(cx) {
     if (!this.pane || panes().some((p) => p.pane === this.pane)) return;
+    const until = Date.now() + CLOSE_GIVE_UP_MS;
     const told = (body) => notify({ title: SWAP_NOTICES.title, body, level: "error" });
     if (labelsOf(terminals(), this.terminal)[CHAT_LABEL] === this.pane) {
       const failure = await labelFailure(this.terminal, { [CHAT_LABEL]: "" });
       if (failure) told(PAIR_NOTICES.unfreed(failure));
     }
     try {
-      const done = await editTidied(() => null, { wait: () => cx.sleep(CLOSE_WAIT_MS), own: this.terminal });
+      const done = await editTidied(() => null, { wait: () => cx.sleep(CLOSE_WAIT_MS), giveUp: () => Date.now() >= until, own: this.terminal });
       if (done.waiting) told(PAIR_NOTICES.closed(SWAP_NOTICES.waiting));
     } catch (e) {
       told(PAIR_NOTICES.closed(firstLine(e.message)));

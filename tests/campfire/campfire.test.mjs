@@ -1442,19 +1442,40 @@ test("where hc cannot write the terminal's label, the chat says so in a line bel
   assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unlabeled("hc: no terminal t7"));
 });
 
-test("a closed chat whose terminal's label cannot be cleared, or whose terminal it cannot show again, says so in a notification", async () => {
+test("a closed chat whose terminal's label cannot be cleared says so in a notification", async () => {
   const { view, cx, host } = await pairChat({ layout: pairedLayout(), labels: { [LABEL]: ADDRESS, [CHAT_LABEL]: "p-chat" } });
   host.hcAnswer = () => ({ code: 1, stdout: "", stderr: "hc: gone" });
   host.layout = { value: chatClosed(), version: 2 };
   await closed(view, cx);
   assert.deepEqual(bodies(host), [chat.NOTICES.unfreed("hc: gone")]);
   assert.deepEqual(written(host), [chatClosed({ termHidden: false })]);
-  const stuck = await pairChat({ layout: pairedLayout() });
-  stuck.host.layout = { value: chatClosed(), version: 2 };
-  stuck.host.paneList = [...panesOf(chatClosed()), { pane: "p-new", tab: "c1", terminal: "t12" }];
-  await closed(stuck.view, stuck.cx);
-  assert.deepEqual(written(stuck.host), []);
-  assert.deepEqual(bodies(stuck.host), [chat.NOTICES.closed(chat.SWAP_NOTICES.waiting)]);
+});
+
+test("a closed chat whose terminal herdr has not written yet stops reading 150 ms into close() and says so, before herdr's 250 ms for close() are over", async () => {
+  const { view, cx, host } = await pairChat({ layout: pairedLayout() });
+  host.layout = { value: chatClosed(), version: 2 };
+  host.paneList = [...panesOf(chatClosed()), { pane: "p-new", tab: "c1", terminal: "t12" }];
+  const realNow = Date.now;
+  let now = 0;
+  let toldAt = null;
+  const { exec, notify } = host;
+  host.exec = (...args) => ((now += 20), exec(...args));
+  host.notify = (n) => ((toldAt = now), notify(n));
+  Date.now = () => now;
+  try {
+    let done = false;
+    const closing = view.close(cx).finally(() => (done = true));
+    for (let i = 0; i < 50 && !done; i++) {
+      now += chat.CLOSE_WAIT_MS;
+      await cx.wake();
+    }
+    await closing;
+  } finally {
+    Date.now = realNow;
+  }
+  assert.deepEqual(written(host), []);
+  assert.deepEqual(bodies(host), [chat.NOTICES.closed(chat.SWAP_NOTICES.waiting)]);
+  assert.ok(toldAt >= 150 && toldAt < 250, `told at ${toldAt} ms`);
 });
 
 test("a chat left hidden outside a pair whose terminal shows in another tab is shown again and stays open", async () => {
