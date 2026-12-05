@@ -7,8 +7,7 @@ let servedTranscript: string | null = null
 // What the session does, reported to the helper process that serves it, in
 // order, one report at a time, each numbered: what comes while one is under
 // way goes in the next, a block's consecutive pieces joined. After a report
-// that failed, the next starts with the session's state anew, and a hello
-// goes every RETRY_MS until a report gets through.
+// that failed, the next starts with the session's state anew.
 type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string }
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
@@ -70,10 +69,14 @@ function reported($: EngineInterface, failure: string | null): void {
   if (!failing) $.ui.log(`campfire-claude: Der Chat bekommt keine Live-Updates (${failure}); er zeigt den gespeicherten Stand.`)
   failing = true
   resync = true
-  retry = $.clock.after(RETRY_MS, () => {
-    retry = null
-    send($, true)
-  })
+  try {
+    retry = $.clock.after(RETRY_MS, () => {
+      retry = null
+      send($, true)
+    })
+  } catch (e) {
+    $.ui.log(`campfire-claude: the timer for the next hello did not start: ${messageOf(e)}`, { to: 'debug' })
+  }
 }
 
 function stopRetrying(): void {
