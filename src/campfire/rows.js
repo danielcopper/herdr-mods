@@ -13,7 +13,6 @@ export const THINKING_NOW = "Denkt …";
 export const thought = (ms) => `Gedacht · ${Math.max(1, Math.round(ms / 1000))} s`;
 
 export const shownText = (row) => shownDescription(row.text, "markdown") ?? "";
-// Claude Code sends a thinking's text only with its setting showThinkingSummaries.
 export const hasText = (row) => row.text.trim() !== "";
 
 function thinkingHead(row, folded) {

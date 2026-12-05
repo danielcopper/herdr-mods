@@ -728,24 +728,26 @@ test('a thinking streams open, then folds to one line with its duration, by defa
   }
 });
 
-test('a thinking without text, as Claude Code sends it without showThinkingSummaries, shows as one line: "Denkt …" while it lasts, then its duration with no arrow, by default and with "shown"; a click opens nothing', async () => {
+test('a thinking without text, as Claude Code sends it without showThinkingSummaries, or with blanks alone, shows as one line: "Denkt …" while it lasts, then its duration with no arrow, by default and with "shown"; a click opens nothing', async () => {
   const drawnOf = (view, id) => {
     const list = listOf(view.render());
     return drawnRows(list)[[...Array(list.count).keys()].find((i) => list.getKey(i) === id)];
   };
   const bodies = (view, id) => findAll(drawnOf(view, id), (e) => e.kind === "textview").length;
-  for (const settingsText of [null, '{"thinking":"shown"}']) {
-    const live = await liveChat({ settingsText }, TEXTLESS_THINKING.served.thinking);
+  const blanked = (text, rows) => rows.map((r) => (r.kind === "thinking" ? { ...r, text } : r));
+  const served = (text, body) => ({ ...body, rows: blanked(text, body.rows), live: { ...body.live, rows: blanked(text, body.live.rows) } });
+  for (const [settingsText, text] of [[null, ""], ['{"thinking":"shown"}', ""], [null, " \n"], ['{"thinking":"shown"}', " \n"]]) {
+    const live = await liveChat({ settingsText }, served(text, TEXTLESS_THINKING.served.thinking));
     const { view, cx } = live;
     assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Denkt …", 0]);
-    await polled(live, TEXTLESS_THINKING.served.writing);
+    await polled(live, served(text, TEXTLESS_THINKING.served.writing));
     assert.deepEqual(shown(view).slice(-4, -1), ["Gedacht · 3 s", "Gedacht · 9 s", ANSWERED]);
     assert.deepEqual([bodies(view, "thinking-1"), bodies(view, "thinking-2")], [0, 0]);
     measureAll(view, cx, () => 40);
     cx.call((own) => listOf(view.render()).with.on_item_click[0]("thinking-1", own));
     assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Gedacht · 3 s", 0]);
     assert.deepEqual(measuring(view.render()).map(rowIdOf), [], "nothing measured anew");
-    await polled(live, TEXTLESS_THINKING.served.written);
+    await polled(live, served(text, TEXTLESS_THINKING.served.written));
     assert.deepEqual(shown(view).slice(-3), ["Gedacht · 3 s", "Gedacht · 9 s", ANSWERED]);
   }
 });
