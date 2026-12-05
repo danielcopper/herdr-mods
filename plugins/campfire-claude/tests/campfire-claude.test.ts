@@ -32,8 +32,7 @@ type Engine = {
 // `child` says, and the requests the mod sends (`posted`, each answered as
 // `fetched` says). Its clock is the kit's mocked one, or with `time` that
 // time, which the test moves (the kit settles a running child's session only
-// after a second), and which refuses to answer while `time.fails`; `clock`
-// is the kit's, null with `time`.
+// after a second), and which refuses to answer while `time.fails`.
 type Options = {
   child?: Child
   hookEnv?: () => unknown
@@ -538,7 +537,7 @@ const DOWN = { value: { status: 503, ok: false, headers: {}, text: '{}' } }
 const UP = { value: { status: 200, ok: true, headers: {}, text: '{}' } }
 const LINE_503 = 'campfire-claude: Der Chat bekommt keine Live-Updates (HTTP 503); er zeigt den gespeicherten Stand.'
 
-test("while reports to the helper process fail, the mod says hello again every 5 seconds with the session's state, so a lost end of a turn reaches it, until one gets through; the terminal shows one line for it all", async ($, on) => {
+test("while reports to the helper process fail, the mod says hello again every 5 seconds with the session's state until one gets through, so the session's state reaches it; the terminal shows one line for it all", async ($, on) => {
   let down = false
   const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { child: serving(SAVED_CONVERSATION.address), fetched: () => (down ? DOWN : UP) })
   const { posted, settle } = engine
