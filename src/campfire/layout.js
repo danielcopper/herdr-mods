@@ -1,5 +1,5 @@
-import { exec, panes, spaces } from "herdr";
-import { inStep } from "./pair.js";
+import { exec, panes, run, spaces } from "herdr";
+import { inStep, tidyIn } from "./pair.js";
 import { firstLine } from "../../lib/text.js";
 
 export const LAYOUT_DOC = "herdr-app";
@@ -27,7 +27,7 @@ async function rpc(method, params) {
 
 const herdrTabs = () => spaces().flatMap((space) => space.tabs.map((tab) => tab.id));
 
-export async function editLayout(edit, wait) {
+export async function editLayout(edit, wait, giveUp = () => false) {
   for (let tried = 1; ; tried++) {
     const { value, version } = await rpc("doc.get", { name: LAYOUT_DOC });
     if (inStep(value, panes().map((pane) => pane.pane), herdrTabs())) {
@@ -40,7 +40,19 @@ export async function editLayout(edit, wait) {
         if (e.kind !== "conflict") throw e;
       }
     }
-    if (tried >= EDIT_TRIES) return { waiting: true };
+    if (tried >= EDIT_TRIES || giveUp()) return { waiting: true };
     await wait();
   }
+}
+
+export async function editTidied(edit, { wait, giveUp }) {
+  let tidied = null;
+  const done = await editLayout((doc) => {
+    const result = edit(doc);
+    tidied = tidyIn(doc);
+    return result || tidied ? { result } : null;
+  }, wait, giveUp);
+  if (done.waiting) return done;
+  if (done.result) tidied?.orphans.forEach((pane) => run("pane.close", { pane }));
+  return { result: done.result?.result ?? null };
 }

@@ -1050,7 +1050,7 @@ test("after a restart of herdr the pair shows the view it was left in, whatever 
     await cx.tick();
     assert.deepEqual(written(host), []);
     assert.deepEqual(host.layout.value, layout);
-    assert.equal(view.pane, "p-chat");
+    assert.equal(view.pair.pane, "p-chat");
   }
 });
 
@@ -1446,4 +1446,69 @@ test("a closed chat whose terminal's label cannot be cleared, or whose terminal 
   await closed(stuck.view, stuck.cx);
   assert.deepEqual(written(stuck.host), []);
   assert.deepEqual(bodies(stuck.host), [chat.NOTICES.closed(chat.SWAP_NOTICES.waiting)]);
+});
+
+test("a chat left hidden outside a pair whose terminal shows in another tab is shown again and stays open", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout() });
+  const lone = withTab(withTab(pairedLayout(), chatBlock("p-lone", { terminal: "t5" }, { hidden: true })), termBlock("p-t5", "t5"), "c3");
+  host.layout = { value: lone, version: 2 };
+  await cx.tick();
+  assert.deepEqual(written(host), [withTab(withTab(pairedLayout(), chatBlock("p-lone", { terminal: "t5" })), termBlock("p-t5", "t5"), "c3")]);
+  assert.deepEqual(host.ran, []);
+});
+
+test("a helper process that comes back within ten watches starts the count anew, so gaps of a few /clear do not add up", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout(), focus: { pane: "p-chat", terminal: null } });
+  const labels = host.terminalList[0].labels;
+  const half = chat.NO_HELPER_WATCHES / 2;
+  delete labels[LABEL];
+  for (let i = 0; i < half; i++) await cx.tick();
+  labels[LABEL] = ADDRESS;
+  await cx.tick();
+  delete labels[LABEL];
+  for (let i = 0; i < half; i++) await cx.tick();
+  assert.deepEqual(written(host), []);
+  assert.deepEqual(host.ran, []);
+});
+
+test("a chat reads herdr's layout document again only once herdr's panes change", async () => {
+  const { cx, host } = await pairChat({ layout: splitBeside() });
+  assert.equal(written(host).length, 1);
+  const reads = host.docCalls.length;
+  await cx.tick();
+  await cx.tick();
+  assert.equal(host.docCalls.length, reads);
+});
+
+test("the swap, and a closing chat, close a chat left hidden whose terminal is in no tab once they have shown it", async () => {
+  const lone = (doc) => withTab(doc, chatBlock("p-lone", { terminal: "t5" }, { hidden: true }));
+  const swapped = await pairChat({ layout: lone(pairedLayout()), props: { overlay: OVERLAY }, focus: { pane: "p-chat", terminal: null } });
+  assert.deepEqual(swapped.host.ran, [["pane.close", { pane: "p-lone" }], ["pane.focus", { pane: "p-term" }]]);
+  const { view, cx, host } = await pairChat({ layout: pairedLayout() });
+  host.layout = { value: lone(chatClosed()), version: 2 };
+  await closed(view, cx);
+  assert.deepEqual(host.ran, [["pane.close", { pane: "p-lone" }]]);
+});
+
+test("a closing chat whose writes herdr refuses each time closes no chat left hidden, as it has shown none", async () => {
+  const { view, cx, host } = await pairChat({ layout: pairedLayout() });
+  host.layout = { value: withTab(chatClosed(), chatBlock("p-lone", { terminal: "t5" }, { hidden: true })), version: 2 };
+  host.docAnswer = (request) => {
+    if (request.method === "doc.set") host.layout = { ...host.layout, version: host.layout.version + 1 };
+    return null;
+  };
+  await closed(view, cx);
+  assert.ok(written(host).length > 0);
+  assert.deepEqual(host.ran, []);
+  assert.deepEqual(bodies(host), [chat.NOTICES.closed(chat.SWAP_NOTICES.waiting)]);
+});
+
+test("once the chat has shown its terminal for a helper process gone, a swap back to the chat holds", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout(), focus: { pane: "p-chat", terminal: null } });
+  delete host.terminalList[0].labels[LABEL];
+  for (let i = 0; i < chat.NO_HELPER_WATCHES; i++) await cx.tick();
+  assert.equal(written(host).length, 1);
+  host.layout = { value: pairedLayout(), version: host.layout.version + 1 };
+  await cx.tick();
+  assert.equal(written(host).length, 1);
 });

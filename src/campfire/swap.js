@@ -1,7 +1,7 @@
 import { notify, panes, run, terminals } from "herdr";
 import { helperAddress } from "./conversation.js";
-import { editLayout } from "./layout.js";
-import { MOD, isChatOf, placeOf, swapIn, terminalOfPane, tidyIn } from "./pair.js";
+import { editTidied } from "./layout.js";
+import { MOD, isChatOf, placeOf, swapIn, terminalOfPane } from "./pair.js";
 
 export const SWAP_NOTICES = {
   title: "Chat",
@@ -15,22 +15,16 @@ export const SWAP_NOTICES = {
 
 const told = (body, level = "info") => notify({ title: SWAP_NOTICES.title, body, level });
 
-export const closeOrphans = (tidied) => tidied?.orphans.forEach((pane) => run("pane.close", { pane }));
-
 export async function swapPair(asked, focus, wait) {
   let terminal = asked;
   let chat = false;
-  let tidied = null;
-  const done = await editLayout((doc) => {
-    tidied = tidyIn(doc);
+  const done = await editTidied((doc) => {
     terminal = asked ?? focus?.terminal ?? (focus?.pane ? terminalOfPane(doc, focus.pane) : null);
     chat = Boolean(terminal && placeOf(doc, isChatOf(terminal)));
-    const swapped = terminal ? swapIn(doc, terminal) : null;
-    return swapped || tidied ? { swapped } : null;
-  }, wait);
+    return terminal ? swapIn(doc, terminal) : null;
+  }, { wait });
   if (done.waiting) return told(SWAP_NOTICES.waiting);
-  closeOrphans(tidied);
-  if (done.result?.swapped) return run("pane.focus", { pane: done.result.swapped.shown });
+  if (done.result) return run("pane.focus", { pane: done.result.shown });
   if (!terminal) return told(SWAP_NOTICES.noTerminal);
   if (chat) return told(SWAP_NOTICES.unpaired);
   if (!helperAddress(terminals(), terminal)) return told(SWAP_NOTICES.noHelper);
