@@ -1030,7 +1030,7 @@ const MEASURE_OFFSET = -20000;
 const SYNC_MARKDOWN_BYTES = 4096;
 
 export const NOTICES = {
-  noTerminal: "Kein Terminal: öffne den Chat neben dem Terminal einer Claude-Code-Sitzung.",
+  noTerminal: "Kein Terminal: dieser Chat gehört zu keinem Terminal. Starte „claude“ in einem herdr-Terminal, dann öffnet campfire-claude den Chat an seiner Stelle.",
   noHelper: "Dieses Terminal hat keinen Helper-Prozess von campfire-claude.",
   loading: "Lädt das Gespräch …",
   empty: "Noch keine Nachrichten.",
