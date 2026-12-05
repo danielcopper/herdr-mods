@@ -20,22 +20,12 @@ fakeHerdr("__chatHost");
 
 const chat = await import(pathToFileURL(mainPath).href);
 
-// The fake herdr: fetch calls wait until a test answers them; terminals() is
-// `terminalList`, focused() `focus`, props() `copyProps`, theme()
-// `colors`, settings() `{ zoom }`, readTextFile() of the chat's settings
-// file `settingsText` (an Error: it rejects with it); each a test may change.
-// exec answers `hc connect` as herdr-core does from the layout document in
-// `layout` (doc.get, and doc.set of the version read, each in `docCalls`);
-// panes() and spaces() give its panes and tabs, or `paneList`; run(),
-// hc(), notify() and closeOverlay() are recorded in `ran`, `hcCalls`,
-// `notified` and `closed`; `docAnswer` and `hcAnswer`, where a test sets
-// them, answer first.
-// herdr's layout document: a tab whose root row holds the pair (the
-// terminal hidden, its chat shown) and another terminal, t9.
 const TERM = SAVED_CONVERSATION.terminal;
 const termBlock = (id, terminal = TERM, more = {}) => ({ id, type: "block", content: { terminal }, ...more });
 const chatBlock = (id, props = SAVED_CONVERSATION.chatProps, more = {}) => ({ id, type: "block", content: { mod: SAVED_CONVERSATION.chatMod, props }, ...more });
 const layoutOf = (root) => ({ spaces: [{ id: "w1", name: "Example Project", tabs: [{ id: "c1", name: "1", root }] }] });
+// herdr's layout document: a tab whose root row holds the pair (the
+// terminal hidden, its chat shown) and another terminal, t9.
 function pairedLayout({ chatHidden = false } = {}) {
   return layoutOf({
     id: "s-root", type: "row", children: [
@@ -60,6 +50,16 @@ function docAnswer(host, request) {
 
 const APP_HOME = "/home/sample-user/.config/herdr-app";
 const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
+// The fake herdr: fetch calls wait until a test answers them; terminals() is
+// `terminalList`, focused() `focus`, props() `copyProps`, theme()
+// `colors`, settings() `{ zoom }`, readTextFile() of the chat's settings
+// file `settingsText` (an Error: it rejects with it); each a test may change.
+// exec answers `hc connect` as herdr-core does from the layout document in
+// `layout` (doc.get, and doc.set of the version read, each in `docCalls`);
+// panes() and spaces() give its panes and tabs, or `paneList`; run(),
+// hc(), notify() and closeOverlay() are recorded in `ran`, `hcCalls`,
+// `notified` and `closed`; `docAnswer` and `hcAnswer`, where a test sets
+// them, answer first.
 function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVERSATION.terminal, focus = { terminal: "t9" }, labels = {}, zoom = 1, colors = copperTheme("dark"), settingsText = null, layout = pairedLayout() } = {}) {
   const calls = [];
   const host = {
@@ -1405,6 +1405,15 @@ test("a terminal campfire paired, left hidden without its chat as where herdr di
   assert.deepEqual(host.ran, []);
 });
 
+test("a chat's own terminal, without the label campfire.paired, left hidden alone in another tab is shown again once herdr's panes change", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout() });
+  const apart = (more) => withTab(layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9"), chatBlock("p-chat"), termBlock("p-x", "t8")] }), termBlock("p-term", TERM, more), "c3");
+  assert.equal(host.terminalList[0].labels[PAIRED], undefined);
+  host.layout = { value: apart({ hidden: true }), version: 2 };
+  await cx.tick();
+  assert.deepEqual(written(host), [apart()]);
+});
+
 test("a chat left hidden whose terminal is in no tab, which herdr starts no copy of, is shown and closed by any chat once herdr's panes change", async () => {
   const { cx, host } = await pairChat({ layout: pairedLayout() });
   host.layout = { value: withTab(pairedLayout(), chatBlock("p-lone", { terminal: "t5" }, { hidden: true })), version: 2 };
@@ -1501,7 +1510,7 @@ test("a helper process that comes back within ten watches starts the count anew,
   assert.deepEqual(host.ran, []);
 });
 
-test("a chat reads herdr's layout document again only once herdr's panes change", async () => {
+test("a chat whose pair is made reads herdr's layout document again only once herdr's panes change, while its helper process runs", async () => {
   const { cx, host } = await pairChat({ layout: splitBeside() });
   assert.equal(written(host).length, 1);
   const reads = host.docCalls.length;
