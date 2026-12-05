@@ -42,9 +42,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
   takes its default. Where herdr's layout document cannot be read or written, a line below the list says so, and chat
   and terminal stay side by side until a later try makes them a pair; a line says so too where herdr has kept a change
   of its own unsaved through three rounds of reads, where chat and terminal do not lie side by side in one row, or where
-  the terminal's label `campfire.chat` cannot be written. Where the helper process stops answering once the conversation
-  shows, a line below the list says why, the rows of the turn under way and the working line go, and the chat asks again
-  every second.
+  the terminal's labels `campfire.chat` and `campfire.paired` cannot be written. Where the helper process stops
+  answering once the conversation shows, a line below the list says why, the rows of the turn under way and the working
+  line go, and the chat asks again every second.
 
 ## Settings
 
@@ -79,12 +79,15 @@ shows; a chat the swap opens shows the chat.
   or the chat where the props say `"start": "terminal"` or the settings file does. Its props' `start` wins over the
   settings file. herdr's split gives the new chat the keyboard: where the chat is the one hidden, the chat gives it to
   the terminal (`pane.focus`). A pair already made, one of the two hidden, it leaves as it is. It then writes its pane
-  into the terminal's label `campfire.chat`, where that is not there yet.
+  into the terminal's label `campfire.chat`, and `campfire.paired=1` beside it, where the two are not there yet; nothing
+  removes `campfire.paired`.
 - Each chat reads the document again whenever herdr's panes change. A pair whose row a split of its shown pane crowded
-  (herdr puts the new pane into the pair's row) it moves into a row of its own with the shown pane's share. A terminal
-  or chat left hidden outside a pair, its other half gone while no chat copy saw it, it shows again, and a chat so shown
-  whose terminal is in no tab it closes (`pane.close`): herdr starts no copy for a chat that never showed, so that chat
-  could not close itself. The swap and a closing chat do the same in their writes.
+  (herdr puts the new pane into the pair's row) it moves into a row of its own with the shown pane's share. A chat left
+  hidden outside a pair, its terminal gone while no chat copy saw it, it shows again, and so a terminal left hidden
+  outside a pair that carries the label `campfire.paired` or is its own; a terminal without that label, which another
+  tool may have hidden, stays hidden. A chat so shown whose terminal is in no tab it closes (`pane.close`) once herdr
+  has that write: herdr starts no copy for a chat that never showed, so that chat could not close itself. The swap and a
+  closing chat do the same in their writes.
 - A chat shown whose terminal has had no helper process for 10 seconds (Claude Code ended by a signal in a shell, or it
   never ran there) shows its terminal again, and gives it the keyboard where the chat had it. A restart inside the
   process, `/clear` or `/resume` names a new helper process sooner.
@@ -104,17 +107,19 @@ shows; a chat the swap opens shows the chat.
   not saved yet. Ids of another machine are left out of the comparison, and a chat of another machine's terminal makes
   no pair.
 - Closing the chat shows its terminal again: herdr gives the pair's place to the terminal, still hidden, and the closing
-  copy's `close()` reads the document every 10 ms until herdr has written that, takes `hidden` off it and frees the
-  label `campfire.chat`; where it cannot within the 250 ms herdr gives `close()`, a notification says so. herdr calls no
-  `close()` for a chat in a tab not shown: its terminal stays hidden until a chat or the swap next writes the document.
-  On herdr's quit the chat's pane is still there, and the pair stays as it is. When the session ends (`/exit`, a logout,
-  or campfire-claude turned off), campfire-claude closes the chat with `herdr-app do pane.close` and frees the label,
-  also where herdr no longer has that pane. `/clear`, `/resume` and the reason `other` keep the chat; `other` is a
-  restart inside the process, and also a SIGINT, SIGTERM or SIGHUP: after a SIGHUP the terminal's pane goes and the chat
-  follows it, after the others the chat shows its terminal once the helper process has been gone 10 seconds. Where herdr
-  cannot close the chat, the label stays, and the chat that comes back with herdr serves the terminal's next session. A
-  chat whose terminal's pane is gone (its program ended, or it was killed) closes itself, so no hidden pane stays
-  behind.
+  copy's `close()` frees the label `campfire.chat`, then reads the document every 10 ms until herdr has written that and
+  takes `hidden` off it. Where the label cannot be cleared, or a read or the write fails, a notification says so. Where
+  herdr has not written it 150 ms after `close()` began, `close()` stops reading and a notification says so, inside the
+  250 ms herdr gives `close()` where the read under way takes less than the 100 ms left (not yet measured on a device);
+  the terminal then stays hidden until a chat or the swap next writes the document, as it carries `campfire.paired`.
+  herdr calls no `close()` for a chat in a tab not shown: its terminal stays hidden until then too. On herdr's quit the
+  chat's pane is still there, and the pair stays as it is. When the session ends (`/exit`, a logout, or campfire-claude
+  turned off), campfire-claude closes the chat with `herdr-app do pane.close` and frees the label, also where herdr no
+  longer has that pane. `/clear`, `/resume` and the reason `other` keep the chat; `other` is a restart inside the
+  process, and also a SIGINT, SIGTERM or SIGHUP: after a SIGHUP the terminal's pane goes and the chat follows it, after
+  the others the chat shows its terminal once the helper process has been gone 10 seconds. Where herdr cannot close the
+  chat, the label stays, and the chat that comes back with herdr serves the terminal's next session. A chat whose
+  terminal's pane is gone (its program ended, or it was killed) closes itself, so no hidden pane stays behind.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
@@ -140,8 +145,8 @@ shows; a chat the swap opens shows the chat.
   (below), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay` and `checking` (no layout writes
   while `herdr-app check` loads it).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
-  (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat`. Network:
-  `fetch` to `127.0.0.1` only. Files: the settings file, read only.
+  (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
+  `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
 - campfire-claude runs `hc get`, `hc label`, `herdr-app ls` and `herdr-app do` (`pane.split`, `pane.close`) with
   `$.process.run`.
 
@@ -159,9 +164,12 @@ shows; a chat the swap opens shows the chat.
   the two; its close of a pane gives a row left with one child to that child, at the row's size, `hidden` and all.
 - `panes()` lists a hidden pane too, and `PaneInfo` does not say it is hidden.
 - `close(cx)` comes after herdr has taken the pane out of its model, and on quit with the pane still there; it has 250
-  ms, so it waits only 10 ms between its reads. herdr calls no `close()` for a hidden copy or one in a tab not shown.
+  ms, so it waits only 10 ms between its reads and stops reading 150 ms in. herdr calls no `close()` for a hidden copy
+  or one in a tab not shown.
 - lasso's jump to a session's pane focuses a pane `panes()` names, and `panes()` lists a pair's hidden pane too: the
   jump can give the keyboard to the hidden terminal, until the pane header (#60) or lasso learns of the pair.
+- A terminal that carries `campfire.paired` stays campfire's for good: hidden later by another tool through the layout
+  document, outside a pair, a chat shows it again at the next change of herdr's panes.
 - If a herdr release stops honouring `hidden`, nothing notices: both panes show side by side, or the shown one is
   missing. Covering the tab's work area through a layout stack instead is issue #97.
 - `focused()` in the copy `mod.open` opens is taken to name the pane focused before it opened (not yet seen on a
