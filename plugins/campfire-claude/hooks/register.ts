@@ -15,7 +15,7 @@ const TOKEN_HEADER = 'x-campfire-token'
 const RETRY_MS = 5000
 const CHAT_MOD = 'campfire'
 const CHAT_LABEL = 'campfire.chat'
-// `other` ends a restart inside the process (as on /tui), and a SIGINT, SIGTERM or SIGHUP, after which the chat shows its terminal once the helper process is gone.
+// `other` ends a restart inside the process (as on /tui), and a SIGINT, SIGTERM or SIGHUP: the chat then follows a terminal pane that goes, else shows its terminal once the helper process is gone.
 const KEEPS_CHAT = new Set(['clear', 'resume', 'other'])
 let reportTo: Helper | null = null
 let pending: Report[] = []
@@ -205,7 +205,7 @@ async function closeChat($: EngineInterface, terminal: string): Promise<void> {
     const closed = await $.process.run(['herdr-app', 'do', 'pane.close', JSON.stringify({ pane })])
     const said = closed.exitCode === 0 ? '' : herdrSaid(closed.stdout || closed.stderr)
     // herdr says `no pane "<id>"` of a pane it no longer has: the label names nothing then.
-    if (said && !said.startsWith('no pane ')) throw new Error(said)
+    if (closed.exitCode !== 0 && !said.startsWith('no pane ')) throw new Error(said || `herdr-app: exit ${closed.exitCode}`)
     await $.process.run(['hc', 'label', terminal, `${CHAT_LABEL}=`])
   } catch (e) {
     $.ui.log(`campfire-claude: the chat did not close: ${messageOf(e)}`, { to: 'debug' })

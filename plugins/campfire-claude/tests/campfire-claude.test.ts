@@ -749,6 +749,15 @@ test("where herdr cannot close the chat the terminal's label stays, so the chat 
   expect(shown(logged)).toEqual([])
 })
 
+test("where herdr-app ends with an error and says nothing, the terminal's label stays", async ($, on) => {
+  const crashed = (argv: readonly string[]): Ran | undefined => (argv[2] === 'pane.close' ? { exitCode: 134, stdout: '', stderr: '' } : undefined)
+  const { labels, settle } = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { runs: crashed, labels: { [CHAT_LABEL]: CHAT_PANE } })
+  await $.session.start(start)
+  await $.session.end(end)
+  await settle()
+  expect(labels).toEqual({ [CHAT_LABEL]: CHAT_PANE })
+})
+
 test("a chat herdr no longer has frees the terminal's label at the session's end, so the next session opens a new one", async ($, on) => {
   const gone = (argv: readonly string[]): Ran | undefined =>
     argv[2] === 'pane.close' ? { exitCode: 1, stdout: JSON.stringify({ error: `no pane "${CHAT_PANE}"` }) } : undefined
