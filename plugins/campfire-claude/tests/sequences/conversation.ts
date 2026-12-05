@@ -96,12 +96,13 @@ const CONTEXT = [
 const RENAMED = "Session renamed to: parse-duration";
 const TESTED = "\x1b[32m✔\x1b[39m parseDuration(\"2h\")\n\x1b[32m✔\x1b[39m parseDuration(\"90m\")\n\n\x1b[1m2 passing\x1b[22m";
 const WARNED = "(node:4242) Warning: `--experimental-vm-modules` is experimental";
+const TERMINAL = "t7";
 
 export const SAVED_CONVERSATION = {
-  terminal: "t7",
+  terminal: TERMINAL,
   label: "campfire",
   chatMod: "campfire",
-  chatProps: { terminal: "t7" },
+  chatProps: { terminal: TERMINAL },
   chatLabel: "campfire.chat",
   address: "http://127.0.0.1:43123#0123456789abcdef0123456789abcdef",
   addressShape: /^http:\/\/127\.0\.0\.1:\d{1,5}#[0-9a-f]{32}$/,

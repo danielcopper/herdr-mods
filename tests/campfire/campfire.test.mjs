@@ -60,7 +60,7 @@ function docAnswer(host, request) {
 
 const APP_HOME = "/home/sample-user/.config/herdr-app";
 const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
-function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal = SAVED_CONVERSATION.terminal, focus = { terminal: "t9" }, labels = {}, zoom = 1, colors = copperTheme("dark"), settingsText = null, layout = pairedLayout() } = {}) {
+function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVERSATION.terminal, focus = { terminal: "t9" }, labels = {}, zoom = 1, colors = copperTheme("dark"), settingsText = null, layout = pairedLayout() } = {}) {
   const calls = [];
   const host = {
     calls,
@@ -989,7 +989,7 @@ test("a request that gets no answer holds the next ones back until it is overdue
 
 // The pair. A chat copy, or with `overlay` in its props the overlay copy, on
 // herdr's layout document `layout`.
-async function pairChat({ layout, settingsText = null, props = { terminal: TERM }, focus = { terminal: "t9", pane: "p-other" }, labels = { [LABEL]: ADDRESS } } = {}) {
+async function pairChat({ layout, settingsText = null, props = SAVED_CONVERSATION.chatProps, focus = { terminal: "t9", pane: "p-other" }, labels = { [LABEL]: ADDRESS } } = {}) {
   const host = fakeHost({ layout, settingsText, props, focus, labels });
   globalThis.__chatHost = host;
   const view = new chat.default();
@@ -1001,7 +1001,7 @@ async function pairChat({ layout, settingsText = null, props = { terminal: TERM 
 const written = (host) => host.docCalls.filter((c) => c.method === "doc.set").map((c) => c.params.value);
 const rootOf = (doc) => doc.spaces[0].tabs[0].root;
 // Right after herdr split the terminal beside another: its row of three, the chat with half the terminal's share.
-const splitBeside = (chatProps = { terminal: TERM }) => layoutOf({
+const splitBeside = (chatProps = SAVED_CONVERSATION.chatProps) => layoutOf({
   id: "s-root", type: "row", children: [
     termBlock("p-other", "t9", { size: { weight: 1 } }),
     termBlock("p-term", TERM, { size: { weight: 0.5 } }),
