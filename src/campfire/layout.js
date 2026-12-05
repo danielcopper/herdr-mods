@@ -46,8 +46,8 @@ export async function editLayout(edit, wait, giveUp = () => false) {
   }
 }
 
-export async function editTidied(edit, { wait, giveUp, own = null }) {
-  const marked = (terminal) => terminal === own || Boolean(labelsOf(terminals(), terminal)[PAIRED_LABEL]);
+export async function editTidied(edit, { wait, giveUp, ownTerminal = null }) {
+  const marked = (terminal) => terminal === ownTerminal || Boolean(labelsOf(terminals(), terminal)[PAIRED_LABEL]);
   let tidied = null;
   const done = await editLayout((doc) => {
     const result = edit(doc);

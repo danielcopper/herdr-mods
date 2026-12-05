@@ -269,8 +269,8 @@ export async function editLayout(edit, wait, giveUp = () => false) {
   }
 }
 
-export async function editTidied(edit, { wait, giveUp, own = null }) {
-  const marked = (terminal) => terminal === own || Boolean(labelsOf(terminals(), terminal)[PAIRED_LABEL]);
+export async function editTidied(edit, { wait, giveUp, ownTerminal = null }) {
+  const marked = (terminal) => terminal === ownTerminal || Boolean(labelsOf(terminals(), terminal)[PAIRED_LABEL]);
   let tidied = null;
   const done = await editLayout((doc) => {
     const result = edit(doc);
@@ -382,7 +382,7 @@ export class PairKeeper {
           pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
           apart = apartIn(doc, this.terminal);
           return (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;
-        }, { wait: () => cx.sleep(PAIR_WAIT_MS), own: this.terminal });
+        }, { wait: () => cx.sleep(PAIR_WAIT_MS), ownTerminal: this.terminal });
         if (done.waiting) this.retry(PAIR_NOTICES.waiting, WAITING_ROUNDS);
         else {
           this.panesSeen = seen;
@@ -439,7 +439,7 @@ export class PairKeeper {
       if (failure) told(PAIR_NOTICES.unfreed(failure));
     }
     try {
-      const done = await editTidied(() => null, { wait: () => cx.sleep(CLOSE_WAIT_MS), giveUp: () => Date.now() >= until, own: this.terminal });
+      const done = await editTidied(() => null, { wait: () => cx.sleep(CLOSE_WAIT_MS), giveUp: () => Date.now() >= until, ownTerminal: this.terminal });
       if (done.waiting) told(PAIR_NOTICES.closed(SWAP_NOTICES.waiting));
     } catch (e) {
       told(PAIR_NOTICES.closed(firstLine(e.message)));
