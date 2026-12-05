@@ -1,4 +1,4 @@
-import type { EngineInterface, ProcessSpawnResult, Register, TurnStepChunk } from 'claude-code'
+import type { EngineInterface, ProcessSpawnResult, Register, Timer, TurnStepChunk } from 'claude-code'
 
 const helpers = new Set<() => void>()
 let servedTerminal: string | null = null
@@ -7,17 +7,20 @@ let servedTranscript: string | null = null
 // What the session does, reported to the helper process that serves it, in
 // order, one report at a time, each numbered: what comes while one is under
 // way goes in the next, a block's consecutive pieces joined. After a report
-// that failed, the next starts with the session's state anew.
+// that failed, the next starts with the session's state anew, and a hello
+// goes every RETRY_MS until a report gets through.
 type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string }
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
 const TOKEN_HEADER = 'x-campfire-token'
+const RETRY_MS = 5000
 let reportTo: Helper | null = null
 let pending: Report[] = []
 let sending = false
 let sent = 0
 let failing = false
-let resync: Report | null = null
+let resync = false
+let retry: Timer | null = null
 let lastAt = 0
 
 const sameBlock = (a: Report | undefined, b: Report): boolean =>
@@ -31,8 +34,8 @@ function report($: EngineInterface, event: Report): void {
   send($)
 }
 
-function send($: EngineInterface): void {
-  if (sending || !pending.length || !reportTo) return
+function send($: EngineInterface, again = false): void {
+  if (sending || !reportTo || !(pending.length || (again && resync))) return
   sending = true
   void deliver($, reportTo)
     .finally(() => {
@@ -42,9 +45,11 @@ function send($: EngineInterface): void {
 }
 
 async function deliver($: EngineInterface, to: Helper): Promise<void> {
-  const events = resync ? [resync, ...pending] : pending
+  const hello: Report[] = resync ? [{ type: 'hello', state: await stateOf($) }] : []
+  if (to !== reportTo) return
+  const events = [...hello, ...pending]
   pending = []
-  resync = null
+  resync = false
   let failure: string | null = null
   try {
     const answer = await $.http.fetch(`${to.url}/live`, { method: 'POST', headers: { [TOKEN_HEADER]: to.token }, body: JSON.stringify({ seq: ++sent, events }) })
@@ -52,10 +57,11 @@ async function deliver($: EngineInterface, to: Helper): Promise<void> {
   } catch (e) {
     failure = messageOf(e)
   }
-  if (to === reportTo) await reported($, failure)
+  if (to === reportTo) reported($, failure)
 }
 
-async function reported($: EngineInterface, failure: string | null): Promise<void> {
+function reported($: EngineInterface, failure: string | null): void {
+  stopRetrying()
   if (failure === null) {
     failing = false
     return
@@ -63,7 +69,16 @@ async function reported($: EngineInterface, failure: string | null): Promise<voi
   $.ui.log(`campfire-claude: report to the helper process failed: ${failure}`, { to: 'debug' })
   if (!failing) $.ui.log(`campfire-claude: Der Chat bekommt keine Live-Updates (${failure}); er zeigt den gespeicherten Stand.`)
   failing = true
-  resync = { type: 'hello', state: await stateOf($) }
+  resync = true
+  retry = $.clock.after(RETRY_MS, () => {
+    retry = null
+    send($, true)
+  })
+}
+
+function stopRetrying(): void {
+  retry?.cancel()
+  retry = null
 }
 
 async function stateOf($: EngineInterface): Promise<string> {
@@ -88,7 +103,7 @@ async function connect($: EngineInterface, helper: Helper): Promise<void> {
   pending = []
   sent = 0
   failing = false
-  resync = null
+  resync = false
   report($, { type: 'hello', state: await stateOf($) })
 }
 
@@ -113,6 +128,7 @@ const failedToStart = (step: string, e: unknown): string => `campfire-claude: De
 function stopHelpers(): void {
   servedTranscript = null
   reportTo = null
+  stopRetrying()
   for (const stop of helpers) stop()
 }
 
@@ -217,7 +233,10 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
     return
   } finally {
     helpers.delete(stop)
-    if (reportTo === own) reportTo = null
+    if (reportTo === own) {
+      reportTo = null
+      stopRetrying()
+    }
     if (!stopped && servedTranscript === transcript) servedTranscript = null
   }
   if (!stopped) sayEnded($, output)

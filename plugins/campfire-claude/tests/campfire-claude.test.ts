@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import type { Engine as Kit } from 'claude-code/testing'
+import type { Engine as Kit, MockClock } from 'claude-code/testing'
 import { LIVE_ANSWER, SAVED_CONVERSATION } from './sequences/conversation'
 
 const TRANSCRIPT = '/home/sample-user/.claude/projects/-home-sample-user-Repos-tender/0b6c1f2e.jsonl'
@@ -9,8 +9,9 @@ const SESSION_ENV = { CLAUDE_PID: '4242', CLAUDE_CODE_SESSION_ID: '0b6c1f2e' }
 type Spawned = { argv: readonly string[]; env: Readonly<Record<string, string>> | undefined; ended: boolean }
 // How a spawned child goes: `refused`, node does not start; else it
 // writes `stdout`, its pieces in turn, then with `exits` writes `stderr`
-// and ends with `code` (and `signal`), or runs until ended.
-type Child = { refused?: string; exits?: { stderr: string; code: number | null; signal?: string }; stdout?: string[] }
+// and ends with `code` (and `signal`), or runs until ended, or until
+// `ends` resolves, then with code 0.
+type Child = { refused?: string; exits?: { stderr: string; code: number | null; signal?: string }; stdout?: string[]; ends?: Promise<void> }
 // The test runner's own timer; the engine's types leave it out.
 declare function setTimeout(handler: () => void, ms: number): unknown
 
@@ -21,6 +22,7 @@ type Engine = {
   transcript: { path: string }
   posted: Posted[]
   settle: () => Promise<void>
+  clock: MockClock | null
 }
 
 // The engine beneath the mod: a session in `variables`' environment, in
@@ -30,7 +32,8 @@ type Engine = {
 // `child` says, and the requests the mod sends (`posted`, each answered as
 // `fetched` says). Its clock is the kit's mocked one, or with `time` that
 // time, which the test moves (the kit settles a running child's session only
-// after a second), and which refuses to answer while `time.fails`.
+// after a second), and which refuses to answer while `time.fails`; `clock`
+// is the kit's, null with `time`.
 type Options = {
   child?: Child
   hookEnv?: () => unknown
@@ -54,6 +57,7 @@ function session(
   const posted: Posted[] = []
   const transcript = { path: TRANSCRIPT }
   let settle: () => Promise<void>
+  let clock: MockClock | null = null
   if (time) {
     on('clock.now', () => (time.fails ? { deny: 'clock gone' } : { value: time.now }) as never)
     settle = async () => {
@@ -62,7 +66,10 @@ function session(
         await new Promise<void>((resolve) => setTimeout(() => resolve(), 20))
       }
     }
-  } else settle = mock.clock(on).settle
+  } else {
+    clock = mock.clock(on)
+    settle = clock.settle
+  }
   mock.env(on, variables)
   on('session.info', () => ({ value: { transcriptPath: transcript.path, state: { status: status.now } } }) as never)
   on('http.fetch', (_$, e) => {
@@ -91,13 +98,17 @@ function session(
         yield { stream: 'stderr', text: child.exits.stderr }
         return { value: { code: child.exits.code, signal: child.exits.signal ?? null } }
       }
-      await new Promise<void>((resolve) => next.signal.addEventListener('abort', () => resolve()))
+      const ended = await new Promise<boolean>((resolve) => {
+        next.signal.addEventListener('abort', () => resolve(false))
+        void child.ends?.then(() => resolve(true))
+      })
+      if (ended) return { value: { code: 0, signal: null } }
     } finally {
       started.ended = true
     }
     return { value: { code: null, signal: 'SIGTERM' } }
   })
-  return { spawned, logged, transcript, posted, settle }
+  return { spawned, logged, transcript, posted, settle, clock }
 }
 
 // A helper process that names `address` on stdout, the line in two pieces.
@@ -521,4 +532,91 @@ test('a report to the helper process before /clear that fails only after it says
   await settle()
   expect(shown(logged)).toEqual([])
   expect(posted.filter((p) => p.url === 'http://127.0.0.1:43124/live').map((p) => [p.seq, p.events])).toEqual([[1, [{ type: 'hello', state: 'idle' }]]])
+})
+
+const DOWN = { value: { status: 503, ok: false, headers: {}, text: '{}' } }
+const UP = { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+const LINE_503 = 'campfire-claude: Der Chat bekommt keine Live-Updates (HTTP 503); er zeigt den gespeicherten Stand.'
+
+test("while reports to the helper process fail, the mod says hello again every 5 seconds with the session's state, so a lost end of a turn reaches it, until one gets through; the terminal shows one line for it all", async ($, on) => {
+  let down = false
+  const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { child: serving(SAVED_CONVERSATION.address), fetched: () => (down ? DOWN : UP) })
+  const { posted, settle } = engine
+  const clock = engine.clock!
+  await $.session.start(start)
+  await settle()
+  down = true
+  await $.session.state({ status: 'busy' })
+  await settle()
+  await $.session.state({ status: 'idle' })
+  await settle()
+  const failed = posted.length
+  await clock.advance(4999)
+  expect(posted.length).toBe(failed)
+  await clock.advance(1)
+  expect(posted.slice(failed).map((p) => p.events)).toEqual([[{ type: 'hello', state: 'idle' }]])
+  await clock.advance(5000)
+  expect(posted.length).toBe(failed + 2)
+  down = false
+  await clock.advance(5000)
+  expect(posted.slice(failed).map((p) => p.events)).toEqual(Array(3).fill([{ type: 'hello', state: 'idle' }]))
+  await clock.advance(60000)
+  expect(posted.length).toBe(failed + 3)
+  expect(posted.map((p) => p.seq)).toEqual(posted.map((_, i) => i + 1))
+  expect(shown(engine.logged)).toEqual([LINE_503])
+})
+
+test('a hello that is under way holds the next one back until it is answered', async ($, on) => {
+  let down = false
+  let release = (): void => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, {
+    child: serving(SAVED_CONVERSATION.address),
+    fetched: async () => {
+      if (!down) return UP
+      if (engine.posted.length === 3) await held
+      return DOWN
+    },
+  })
+  const { posted, settle } = engine
+  const clock = engine.clock!
+  await $.session.start(start)
+  await settle()
+  down = true
+  await $.session.state({ status: 'busy' })
+  await settle()
+  await clock.advance(5000)
+  expect(posted.length).toBe(3)
+  await clock.advance(30000)
+  expect(posted.length).toBe(3)
+  release()
+  await settle()
+  await clock.advance(5000)
+  expect(posted.length).toBe(4)
+})
+
+test('the hellos stop when the session ends', async ($, on) => {
+  const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { child: serving(SAVED_CONVERSATION.address), fetched: () => DOWN })
+  await $.session.start(start)
+  await engine.settle()
+  await $.session.end(end)
+  await engine.settle()
+  const before = engine.posted.length
+  await engine.clock!.advance(30000)
+  expect(before).toBe(1)
+  expect(engine.posted.length).toBe(before)
+})
+
+test('the hellos stop when the helper process ends', async ($, on) => {
+  let finish = (): void => {}
+  const ends = new Promise<void>((resolve) => (finish = resolve))
+  const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { child: { ...serving(SAVED_CONVERSATION.address), ends }, fetched: () => DOWN })
+  await $.session.start(start)
+  await engine.settle()
+  finish()
+  await engine.settle()
+  const before = engine.posted.length
+  await engine.clock!.advance(30000)
+  expect(before).toBe(1)
+  expect(engine.posted.length).toBe(before)
 })
