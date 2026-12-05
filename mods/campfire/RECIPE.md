@@ -1,7 +1,8 @@
 # campfire
 
-The conversation of a Claude Code session in a herdr terminal, as a chat in a pane beside the terminal: the messages you
-typed as bubbles, the answers' text formatted as Markdown, lists and tables included.
+The conversation of a Claude Code session in a herdr terminal, as a chat in the terminal's place: the messages you typed
+as bubbles, the answers' text formatted as Markdown, lists and tables included. Chat and terminal are a pair that swaps
+in place, and the session in the terminal runs on untouched.
 
 campfire shows the conversation as it is written: an answer's text and the thinking before it piece by piece, and a
 small fire while the session works; tool steps, images and a text field come later.
@@ -12,6 +13,10 @@ campfire is in beta: what it shows and how it behaves may still change between r
 
 ## What you see
 
+- A new interactive Claude Code session in a herdr terminal opens its chat by itself, in the terminal's place: chat and
+  terminal are a pair, one of the two shown where the terminal was, at its size, and the other hidden. A new pair shows
+  the chat, or the terminal as the settings file says; a swap shows the other one and gives it the keyboard, and a pair
+  shows after a restart of herdr what it showed before. The panes beside the pair keep their sizes.
 - A column up to 760 px wide in the middle of the pane: your messages as bubbles at the right, on the theme's raised
   color, a slash command you ran as `/<command> <arguments>`, a shell command you ran with `!` as `! <command>`; each
   answer's text, what a built-in command such as `/context` wrote, and what a shell command wrote as a code block,
@@ -32,26 +37,63 @@ campfire is in beta: what it shows and how it behaves may still change between r
 - Without a conversation a line in the middle says why: no terminal, no helper process of campfire-claude for the
   terminal, loading, not reachable (with the helper's or fetch's reason, or after 15 s without an answer), or no
   messages yet. Rows of the conversation it could not read it counts, in a line below the list, or in its place where it
-  could read none. A problem with the settings file it names in a line below the list, and thinking then folds. Where
-  the helper process stops answering once the conversation shows, a line below the list says why, the rows of the turn
-  under way and the working line go, and the chat asks again every second.
+  could read none. A problem with the settings file it names in a line below the list, and the setting at fault then
+  takes its default. Where herdr's layout document cannot be read or written, a line below the list says so, and chat
+  and terminal stay side by side. Where the helper process stops answering once the conversation shows, a line below the
+  list says why, the rows of the turn under way and the working line go, and the chat asks again every second.
 
 ## Settings
 
 `~/.config/herdr-app/campfire/settings.json`, read every second; without it the defaults hold:
 
 ```json
-{ "thinking": "folds" }
+{ "thinking": "folds", "start": "chat" }
 ```
 
 `thinking`: `"shown"` (stays open), `"folds"` (folds to one line with its duration once it ends) or `"hidden"` (never
 shown). Thinking shows only from the moment the helper process started: none from before, after `/clear` or `/resume`.
 Its text needs Claude Code's setting `showThinkingSummaries`.
 
+`start`: `"chat"` or `"terminal"`, which of the two a new session's pair shows first. A pair made already keeps what it
+shows; a chat the swap opens shows the chat.
+
 ## How it behaves
 
-- The chat belongs to the terminal its props name (`{ "terminal": "t7" }`); without one, to the terminal that has the
-  keyboard when the chat first draws, for as long as the pane stays open.
+- The chat belongs to the terminal its props name (`{ "terminal": "t7" }`), which herdr saves with the pane, so it holds
+  across reloads and restarts; without one it belongs to none and says so. It never takes the terminal that has the
+  keyboard.
+- campfire-claude opens the chat when an interactive session starts in a herdr terminal: it finds the terminal's pane
+  with `herdr-app ls`, splits it with `herdr-app do pane.split` (`direction: "right"`, `mod: "campfire"`,
+  `props: { terminal }`) and writes the chat's pane into the terminal's label `campfire.chat`. Where that label names a
+  pane, a session started again in the terminal (a restart inside the process, a reload of campfire-claude) opens no
+  second chat. A terminal herdr does not show, a run with nobody at the prompt, or a terminal without Claude Code gets
+  no chat; where herdr is not running it opens none and says nothing, where herdr refuses the split the session's
+  terminal shows one line saying why.
+- The chat makes the pair at its first watch: in herdr's layout document (`herdr-app`, read and written with `doc.get`
+  and `doc.set` over `hc connect`) it puts terminal and chat into a row of their own that takes the share the two had,
+  takes herdr's own row of the two where the split made one, and sets `hidden: true` on the one not shown: the terminal,
+  or the chat where the props say `"start": "terminal"` or the settings file does. Its props' `start` wins over the
+  settings file. A pair already made, one of the two hidden, it leaves as it is. It then writes its pane into the
+  terminal's label `campfire.chat`, where that is not there yet.
+- A swap flips which of the two is hidden and gives the shown one the keyboard (`pane.focus`); every other node of the
+  document stays as it was. The pane header's switch (a later change) starts it: it opens campfire as an overlay with
+  `openOverlay({ mod: "campfire", props: { terminal } })`; that copy, drawn as nothing, swaps the pair of the terminal
+  its props name, else of the focused terminal or the focused chat's, and closes. Where that terminal has no chat yet
+  but its label `campfire` names a helper process, it opens one beside it with `props: { terminal, start: "chat" }`;
+  where it has no helper process, a toast says it gets no chat. Until the switch comes, `mod.open {name: "campfire"}`
+  opens the same copy as a popup of one pixel (`overlay` in `mod.json`), from a key in herdr's `keys.json`, e.g.
+  `"global": { "alt-shift-c": "mod.open:campfire" }`.
+- A write to the layout document waits while herdr's panes and tabs and the document disagree (herdr has a change of its
+  own it has not written yet, which the write would undo): it reads again every 100 ms, up to 20 times, and the chat
+  tries again at its next watch. Ids of another machine are left out of the comparison, and a chat of another machine's
+  terminal makes no pair.
+- Closing the chat shows its terminal again: herdr gives the pair's place to the terminal, still hidden, and the closing
+  copy, once herdr has written that, takes `hidden` off it and frees the label `campfire.chat`. On herdr's quit the
+  chat's pane is still there, and the pair stays as it is. When the session ends (`/exit`, a logout, or campfire-claude
+  turned off), campfire-claude closes the chat with `herdr-app do pane.close` and frees the label; `/clear`, `/resume`
+  and a restart inside the process keep it. Where herdr cannot close it, the label stays, and the chat that comes back
+  with herdr serves the terminal's next session. A chat whose terminal's pane is gone (its program ended, or it was
+  killed) closes itself, so no hidden pane stays behind.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
@@ -68,11 +110,19 @@ Its text needs Claude Code's setting `showThinkingSummaries`.
 ## Built from
 
 - `mods/campfire/`: `main.js` (built from the repository's `src/campfire/` by its `build.mjs`), `mod.json`
-  (`{ "place": "none", "title": "Chat" }`) and `fire.gif`.
+  (`{ "place": "none", "title": "Chat", "overlay": { "kind": "popup", "width": 1, "height": 1, "frame": "none" } }`) and
+  `fire.gif`.
 - The default export is a `View` drawn with gpui-kit and gpui-base elements: a `v_virtual_list` whose row heights are
-  measured off screen, `TextView.markdown` for the answers, `image` for the fire. `herdr` functions: `terminals`,
-  `focused`, `props`, `settings` (the zoom), `theme`, `appHome`, `home` and `readTextFile` (the settings file).
-- Programs: none. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
+  measured off screen, `TextView.markdown` for the answers, `image` for the fire; the overlay copy draws an empty `div`.
+  `herdr` functions: `terminals`, `panes`, `spaces`, `focused` (the overlay copy only), `props`, `settings` (the zoom),
+  `theme`, `appHome`, `home`, `readTextFile` (the settings file), `exec` and `hc` (below), `run` (`pane.focus`,
+  `pane.split`, `pane.close`), `notify`, `closeOverlay` and `checking` (no layout writes while `herdr-app check` loads
+  it).
+- Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
+  (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat`. Network:
+  `fetch` to `127.0.0.1` only. Files: the settings file, read only.
+- campfire-claude runs `hc get`, `hc label`, `herdr-app ls` and `herdr-app do` (`pane.split`, `pane.close`) with
+  `$.process.run`.
 
 ## Watch out
 
@@ -81,10 +131,27 @@ Its text needs Claude Code's setting `showThinkingSummaries`.
   measured asks again under a new id.
 - A row's height counts once two reports in a row agree, or at its 8th report; Markdown over 4 KiB parses after its
   first layout, so such a row stays measured and each later report replaces its height.
+- Writing herdr's layout document is no documented command. herdr writes its own changes a moment after it makes them; a
+  write from outside that lands before shows "Layout changed elsewhere" and drops herdr's change, hence the wait for
+  panes and tabs to agree. A `stack` in place of the pair's row raised that notice in the prototype; the row did not.
+- herdr's split reuses the terminal's row (each of the two with half its share) or wraps the terminal in a new row of
+  the two; its close of a pane gives a row left with one child to that child, at the row's size, `hidden` and all.
+- `panes()` lists a hidden pane too, and `PaneInfo` does not say it is hidden.
+- `close(cx)` comes after herdr has taken the pane out of its model, and on quit with the pane still there; it has 250
+  ms, so it reads the document again without waiting between tries.
+- If a herdr release stops honouring `hidden`, nothing notices: both panes show side by side, or the shown one is
+  missing. Covering the tab's work area through a layout stack instead is issue #97.
+- `focused()` in the copy `mod.open` opens is taken to name the pane focused before it opened (not yet seen on a
+  device).
 
 ## Done when
 
-- Opened beside a terminal running Claude Code with campfire-claude, the chat shows the session's conversation as
-  bubbles and Markdown, opened at its newest row.
+- A new Claude Code session with campfire-claude in a herdr terminal opens its chat, which shows the session's
+  conversation as bubbles and Markdown, opened at its newest row.
 - An answer's text streams smoothly into the chat from a real session, with the fire below it while the session works.
+- Chat and terminal swap in place in a running herdr, the neighbouring pane keeps its width, and the keyboard is in the
+  shown pane: with `"alt-shift-c": "mod.open:campfire"` under `global` in `keys.json`, press it in the chat and then in
+  the terminal.
+- A real Claude Code session is unharmed after its terminal was hidden and shown again: an answer that runs on while
+  hidden is whole in the terminal afterwards.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.
