@@ -10,7 +10,7 @@
     {
       "name": "campfire-claude",
       "source": "./plugins/campfire-claude",
-      "description": "Serves a Claude Code session in a herdr terminal to the campfire chat mod."
+      "description": "Serves a Claude Code session in a herdr terminal to the campfire chat mod and opens its chat."
     }
   ]
 }

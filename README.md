@@ -11,10 +11,10 @@
 
 Mods for the [herdr](https://herdr.dev) desktop app, each in its own folder with its own version and releases:
 
-| Mod      | What it is                                                                   | Folder           |
-| -------- | ---------------------------------------------------------------------------- | ---------------- |
-| lasso    | your GitHub and Azure DevOps work as a board, with the sessions on each item | `mods/lasso/`    |
-| campfire | a Claude Code session's conversation as a chat in a pane beside its terminal | `mods/campfire/` |
+| Mod      | What it is                                                                                        | Folder           |
+| -------- | ------------------------------------------------------------------------------------------------- | ---------------- |
+| lasso    | your GitHub and Azure DevOps work as a board, with the sessions on each item                      | `mods/lasso/`    |
+| campfire | a Claude Code session's conversation as a chat in its terminal's place, the two swapping in place | `mods/campfire/` |
 
 The repository is also a Claude Code plugin marketplace, with the Claude Code mods that go with the mods:
 
@@ -784,16 +784,16 @@ campfire is in beta: what it shows and how it behaves may still change between r
 
 2. Copy the `campfire/` folder of a release's archive, or a checkout's `mods/campfire/`, to
    `~/.config/herdr-app/mods/campfire/`.
-3. Start `claude` in a herdr terminal: its chat opens in the terminal's place. Until the pane header's switch comes, a
-   key in herdr's `keys.json` swaps the two, `"global": { "alt-shift-c": "mod.open:campfire" }`.
+3. Start `claude` in a herdr terminal: its chat opens in the terminal's place.
 4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows and whether a new session shows the
    chat or the terminal first ([RECIPE.md](mods/campfire/RECIPE.md), "Settings"); a thinking has text only where Claude
    Code's settings set `showThinkingSummaries` to `true`.
 
-What it reaches: the chat asks `127.0.0.1` with `fetch`, reads its settings file, and runs `hc` to read and write
-herdr's layout document and the terminal's label `campfire.chat`; campfire-claude runs the helper with `node`, reports
-to it on `127.0.0.1`, and opens and closes the chat with `herdr-app` and `hc`; the helper reads the session's transcript
-and runs herdr's `hc label` and `hc get`; [SECURITY.md](SECURITY.md) says more.
+What it reaches: the chat asks `127.0.0.1` with `fetch`, reads its settings file, runs `sh` to pipe requests into
+`hc connect` for herdr's layout document and `hc label` for the terminal's label `campfire.chat`, and runs herdr's
+`pane.focus`, `pane.split` and `pane.close`; campfire-claude runs the helper with `node`, reports to it on `127.0.0.1`,
+and opens and closes the chat with `herdr-app` and `hc`; the helper reads the session's transcript and runs herdr's
+`hc label` and `hc get`; [SECURITY.md](SECURITY.md) says more.
 
 ## Develop
 

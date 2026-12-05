@@ -42,12 +42,14 @@ _Avoid_: transcript view, log
 **Pair**:\
 A terminal and its chat side by side in one row of a herdr tab, one of the two hidden in herdr's layout document; the
 row carries the pair's size, so the panes beside it keep theirs. The terminal's label `campfire.chat` names its chat's
-pane.\
+pane: campfire-claude writes it when it opens the chat and clears it when the session ends, the chat when it makes the
+pair and when it closes, as each opens or closes chats the other does not.\
 _Avoid_: twin, couple
 
 **Swap**:\
 Flipping which pane of a pair is hidden, the shown one taking the keyboard, while the session in the terminal runs on
-untouched. The pane header's switch starts it through a short-lived copy of campfire opened as an overlay.\
+untouched. It runs in a short-lived copy of campfire opened as an overlay, which the pane header's switch (#60) will
+open; until then `mod.open` does.\
 _Avoid_: toggle, flip view
 
 **Conversation** ("Gespräch"):\
