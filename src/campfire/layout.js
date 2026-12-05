@@ -1,5 +1,6 @@
-import { exec, panes, run, spaces } from "herdr";
-import { inStep, tidyIn } from "./pair.js";
+import { exec, panes, run, spaces, terminals } from "herdr";
+import { PAIRED_LABEL, inStep, tidyIn } from "./pair.js";
+import { labelsOf } from "./terminals.js";
 import { firstLine } from "../../lib/text.js";
 
 export const LAYOUT_DOC = "herdr-app";
@@ -45,11 +46,12 @@ export async function editLayout(edit, wait, giveUp = () => false) {
   }
 }
 
-export async function editTidied(edit, { wait, giveUp }) {
+export async function editTidied(edit, { wait, giveUp, own = null }) {
+  const marked = (terminal) => terminal === own || Boolean(labelsOf(terminals(), terminal)[PAIRED_LABEL]);
   let tidied = null;
   const done = await editLayout((doc) => {
     const result = edit(doc);
-    tidied = tidyIn(doc);
+    tidied = tidyIn(doc, marked);
     return result || tidied ? { result } : null;
   }, wait, giveUp);
   if (done.waiting) return done;

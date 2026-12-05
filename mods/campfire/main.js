@@ -85,6 +85,7 @@ export async function askHelper(address, version = null) {
 
 export const MOD = "campfire";
 export const CHAT_LABEL = "campfire.chat";
+export const PAIRED_LABEL = "campfire.paired";
 
 function walk(node, visit, parent = null) {
   visit(node, parent);
@@ -179,19 +180,21 @@ export function showTerminalIn(doc, terminal) {
 }
 
 // herdr keeps `hidden` on what is left of a pair whose other half went while no chat copy could see it.
-export function tidyIn(doc) {
+// Another tool may hide a terminal too: only one `marked` as paired by campfire counts.
+export function tidyIn(doc, marked) {
   const shown = [];
   const orphans = [];
   for (const tab of tabsOf(doc)) {
     if (tab.root) walk(tab.root, (node) => {
       if (!node.hidden || node.children) return;
-      const terminal = isChat(node) ? node.content.props?.terminal : node.content?.terminal;
-      if (typeof terminal !== "string") return;
+      const chat = isChat(node);
+      const terminal = chat ? node.content.props?.terminal : node.content?.terminal;
+      if (typeof terminal !== "string" || (!chat && !marked(terminal))) return;
       const pair = pairOf(doc, terminal);
       if (pair && settled(pair) && (pair.terminal === node || pair.chat === node)) return;
       delete node.hidden;
       shown.push(node.id);
-      if (isChat(node) && !placeOf(doc, isTerminal(terminal))) orphans.push(node.id);
+      if (chat && !placeOf(doc, isTerminal(terminal))) orphans.push(node.id);
     });
   }
   return shown.length ? { shown, orphans } : null;
@@ -266,11 +269,12 @@ export async function editLayout(edit, wait, giveUp = () => false) {
   }
 }
 
-export async function editTidied(edit, { wait, giveUp }) {
+export async function editTidied(edit, { wait, giveUp, own = null }) {
+  const marked = (terminal) => terminal === own || Boolean(labelsOf(terminals(), terminal)[PAIRED_LABEL]);
   let tidied = null;
   const done = await editLayout((doc) => {
     const result = edit(doc);
-    tidied = tidyIn(doc);
+    tidied = tidyIn(doc, marked);
     return result || tidied ? { result } : null;
   }, wait, giveUp);
   if (done.waiting) return done;
@@ -323,12 +327,13 @@ export const PAIR_NOTICES = {
   unpaired: (reason) => `Chat und Terminal ließen sich nicht verbinden: ${reason}`,
   apart: "Chat und Terminal liegen nicht nebeneinander in einer Zeile: sie sind kein Paar, und der Tausch geht hier nicht.",
   waiting: "herdr hat seine letzte Änderung am Layout noch nicht gespeichert; Chat und Terminal warten darauf, ein Paar zu werden.",
-  unlabeled: (reason) => `Das Label ${CHAT_LABEL} des Terminals ließ sich nicht schreiben: ${reason}`,
+  unlabeled: (reason) => `Die Labels ${CHAT_LABEL} und ${PAIRED_LABEL} des Terminals ließen sich nicht schreiben: ${reason}`,
+  unfreed: (reason) => `Das Label ${CHAT_LABEL} des Terminals ließ sich nicht löschen: ${reason}`,
   closed: (reason) => `Der Chat ist zu, sein Terminal blieb versteckt: ${reason}`,
 };
 
-async function labelFailure(terminal, pane) {
-  const ran = await hc(["label", terminal, `${CHAT_LABEL}=${pane}`]).catch((e) => ({ code: -1, stdout: "", stderr: e.message }));
+async function labelFailure(terminal, labels) {
+  const ran = await hc(["label", terminal, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)]).catch((e) => ({ code: -1, stdout: "", stderr: e.message }));
   return ran.code === 0 ? "" : firstLine(ran.stderr || ran.stdout) || `hc label endete mit ${ran.code}`;
 }
 
@@ -375,7 +380,7 @@ export class PairKeeper {
           pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
           apart = apartIn(doc, this.terminal);
           return (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;
-        }, { wait: () => cx.sleep(PAIR_WAIT_MS) });
+        }, { wait: () => cx.sleep(PAIR_WAIT_MS), own: this.terminal });
         if (done.waiting) this.retry(PAIR_NOTICES.waiting, WAITING_ROUNDS);
         else {
           this.panesSeen = seen;
@@ -406,8 +411,9 @@ export class PairKeeper {
 
   async own(pane) {
     this.pane = pane;
-    if (labelsOf(terminals(), this.terminal)[CHAT_LABEL] === pane) return;
-    const failure = await labelFailure(this.terminal, pane);
+    const labels = labelsOf(terminals(), this.terminal);
+    if (labels[CHAT_LABEL] === pane && labels[PAIRED_LABEL]) return;
+    const failure = await labelFailure(this.terminal, { [CHAT_LABEL]: pane, [PAIRED_LABEL]: "1" });
     if (failure) this.problem = PAIR_NOTICES.unlabeled(failure);
   }
 
@@ -426,11 +432,11 @@ export class PairKeeper {
     if (!this.pane || panes().some((p) => p.pane === this.pane)) return;
     const told = (body) => notify({ title: SWAP_NOTICES.title, body, level: "error" });
     if (labelsOf(terminals(), this.terminal)[CHAT_LABEL] === this.pane) {
-      const failure = await labelFailure(this.terminal, "");
-      if (failure) told(PAIR_NOTICES.unlabeled(failure));
+      const failure = await labelFailure(this.terminal, { [CHAT_LABEL]: "" });
+      if (failure) told(PAIR_NOTICES.unfreed(failure));
     }
     try {
-      const done = await editTidied(() => null, { wait: () => cx.sleep(CLOSE_WAIT_MS) });
+      const done = await editTidied(() => null, { wait: () => cx.sleep(CLOSE_WAIT_MS), own: this.terminal });
       if (done.waiting) told(PAIR_NOTICES.closed(SWAP_NOTICES.waiting));
     } catch (e) {
       told(PAIR_NOTICES.closed(firstLine(e.message)));

@@ -2,6 +2,7 @@ import { onThisMachine } from "../../lib/machine.js";
 
 export const MOD = "campfire";
 export const CHAT_LABEL = "campfire.chat";
+export const PAIRED_LABEL = "campfire.paired";
 
 function walk(node, visit, parent = null) {
   visit(node, parent);
@@ -96,19 +97,21 @@ export function showTerminalIn(doc, terminal) {
 }
 
 // herdr keeps `hidden` on what is left of a pair whose other half went while no chat copy could see it.
-export function tidyIn(doc) {
+// Another tool may hide a terminal too: only one `marked` as paired by campfire counts.
+export function tidyIn(doc, marked) {
   const shown = [];
   const orphans = [];
   for (const tab of tabsOf(doc)) {
     if (tab.root) walk(tab.root, (node) => {
       if (!node.hidden || node.children) return;
-      const terminal = isChat(node) ? node.content.props?.terminal : node.content?.terminal;
-      if (typeof terminal !== "string") return;
+      const chat = isChat(node);
+      const terminal = chat ? node.content.props?.terminal : node.content?.terminal;
+      if (typeof terminal !== "string" || (!chat && !marked(terminal))) return;
       const pair = pairOf(doc, terminal);
       if (pair && settled(pair) && (pair.terminal === node || pair.chat === node)) return;
       delete node.hidden;
       shown.push(node.id);
-      if (isChat(node) && !placeOf(doc, isTerminal(terminal))) orphans.push(node.id);
+      if (chat && !placeOf(doc, isTerminal(terminal))) orphans.push(node.id);
     });
   }
   return shown.length ? { shown, orphans } : null;
