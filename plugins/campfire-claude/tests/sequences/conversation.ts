@@ -17,6 +17,10 @@
 // the session file before and after the answer was saved, and what the
 // helper serves the chat once it has the first `points.thinking`, the first
 // `points.writing` and all reports (`served`).
+//
+// TEXTLESS_THINKING, LIVE_ANSWER's turn as Claude Code 2.1.337 reports it
+// without its setting showThinkingSummaries: each thinking's pieces carry the
+// text "", so its `reported` and `served` hold the thinking without text.
 
 const SESSION_ID = "0b6c1f2e-5a4d-4c3b-9e8f-7a6b5c4d3e2f";
 const base = (uuid: string, parentUuid: string | null) => ({
@@ -245,5 +249,19 @@ export const LIVE_ANSWER = {
       ],
       live: { connected: true, state: "idle", rows: [] },
     },
+  },
+};
+
+type Thinkable = { type?: string; kind?: string; text?: string }
+const textless = <T extends Thinkable>(item: T): T => (item.type === "thinking" || item.kind === "thinking" ? { ...item, text: "" } : item);
+type Served = { version: number; rows: Thinkable[]; live: { connected: boolean; state: string; rows: Thinkable[] } };
+const servedTextless = <S extends Served>(served: S): S => ({ ...served, rows: served.rows.map(textless), live: { ...served.live, rows: served.live.rows.map(textless) } });
+
+export const TEXTLESS_THINKING = {
+  reported: LIVE_ANSWER.reported.map(textless),
+  served: {
+    thinking: servedTextless(LIVE_ANSWER.served.thinking),
+    writing: servedTextless(LIVE_ANSWER.served.writing),
+    written: servedTextless(LIVE_ANSWER.served.written),
   },
 };

@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { LIVE_ANSWER, SAVED_CONVERSATION, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HELPER = join(repo, "plugins/campfire-claude/helper/campfire-helper.mjs");
@@ -142,6 +142,20 @@ test("the helper process serves what the Claude Code mod reports as it comes: a 
   const helper = startHelper({ lines: session.asked });
   const address = await addressOf(helper);
   assert.deepEqual(report(address, reported.slice(0, points.thinking)), { status: 200, body: {} });
+  assert.deepEqual(get(address), { status: 200, body: served.thinking });
+  report(address, reported.slice(points.thinking, points.writing));
+  assert.deepEqual(get(address), { status: 200, body: served.writing });
+  report(address, reported.slice(points.writing));
+  helper.write(session.written);
+  assert.deepEqual(get(address), { status: 200, body: served.written });
+});
+
+test("a thinking reported without text, as Claude Code sends it without showThinkingSummaries, is served as a thinking of no text, while it lasts and with its length after", async () => {
+  const { points, session } = LIVE_ANSWER;
+  const { reported, served } = TEXTLESS_THINKING;
+  const helper = startHelper({ lines: session.asked });
+  const address = await addressOf(helper);
+  report(address, reported.slice(0, points.thinking));
   assert.deepEqual(get(address), { status: 200, body: served.thinking });
   report(address, reported.slice(points.thinking, points.writing));
   assert.deepEqual(get(address), { status: 200, body: served.writing });

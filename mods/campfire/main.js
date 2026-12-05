@@ -546,14 +546,19 @@ export const THINKING_NOW = "Denkt …";
 export const thought = (ms) => `Gedacht · ${Math.max(1, Math.round(ms / 1000))} s`;
 
 export const shownText = (row) => shownDescription(row.text, "markdown") ?? "";
+// Claude Code sends a thinking's text only with its setting showThinkingSummaries.
+export const hasText = (row) => row.text.trim() !== "";
+
+function thinkingHead(row, folded) {
+  if (row.ms === undefined) return THINKING_NOW;
+  if (!hasText(row)) return thought(row.ms);
+  return `${folded ? "▸" : "▾"} ${thought(row.ms)}`;
+}
 
 function drawThinking(row, t, prefix, folded) {
-  const done = row.ms !== undefined;
-  const arrow = folded ? "▸" : "▾";
-  const head = done ? `${arrow} ${thought(row.ms)}` : THINKING_NOW;
   return v_flex().w_full().gap(6).text_size(THINKING_SIZE).text_color(t.dim)
-    .child(div().child(head))
-    .when(!done || !folded, (el) =>
+    .child(div().child(thinkingHead(row, folded)))
+    .when(hasText(row) && (row.ms === undefined || !folded), (el) =>
       el.child(div().w_full().border_l(2).border_color(t.border).pl(12).py(2).child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true))));
 }
 
@@ -838,13 +843,17 @@ export default class Campfire extends View {
     }
   }
 
+  foldable(row) {
+    return row?.kind === "thinking" && row.ms !== undefined && hasText(row);
+  }
+
   folded(row) {
-    return row.kind === "thinking" && row.ms !== undefined && (this.chosen.thinking === "folds") !== this.flipped.has(row.id);
+    return this.foldable(row) && (this.chosen.thinking === "folds") !== this.flipped.has(row.id);
   }
 
   toggle(id, cx) {
     const row = this.rows.find((r) => r.id === id);
-    if (row?.kind !== "thinking" || row.ms === undefined) return;
+    if (!this.foldable(row)) return;
     if (this.flipped.has(id)) this.flipped.delete(id);
     else this.flipped.add(id);
     cx.notify();

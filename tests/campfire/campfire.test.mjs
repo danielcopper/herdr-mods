@@ -9,7 +9,7 @@ import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { LIVE_ANSWER, SAVED_CONVERSATION, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 import { HERDR_GLOBALS, catppuccinTheme, copperTheme, deferred, element, fakeCx, fakeHerdr, rowHandlerRefused, settle, virtualList } from "../herdr-host.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -701,6 +701,28 @@ test('a thinking streams open, then folds to one line with its duration, by defa
     assert.deepEqual(shown(view).slice(-4, -2), ["▸ Gedacht · 3 s", "▸ Gedacht · 9 s"]);
     await polled(live, LIVE_ANSWER.served.written);
     assert.deepEqual(shown(view).slice(-3), ["▸ Gedacht · 3 s", "▸ Gedacht · 9 s", ANSWERED], "kept before the saved answer");
+  }
+});
+
+test('a thinking without text, as Claude Code sends it without showThinkingSummaries, shows as one line: "Denkt …" while it lasts, then its duration with no arrow, by default and with "shown"; a click opens nothing', async () => {
+  const drawnOf = (view, id) => {
+    const list = listOf(view.render());
+    return drawnRows(list)[[...Array(list.count).keys()].find((i) => list.getKey(i) === id)];
+  };
+  const bodies = (view, id) => findAll(drawnOf(view, id), (e) => e.kind === "textview").length;
+  for (const settingsText of [null, '{"thinking":"shown"}']) {
+    const live = await liveChat({ settingsText }, TEXTLESS_THINKING.served.thinking);
+    const { view, cx } = live;
+    assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Denkt …", 0]);
+    await polled(live, TEXTLESS_THINKING.served.writing);
+    assert.deepEqual(shown(view).slice(-4, -1), ["Gedacht · 3 s", "Gedacht · 9 s", ANSWERED]);
+    assert.deepEqual([bodies(view, "thinking-1"), bodies(view, "thinking-2")], [0, 0]);
+    measureAll(view, cx, () => 40);
+    cx.call((own) => listOf(view.render()).with.on_item_click[0]("thinking-1", own));
+    assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Gedacht · 3 s", 0]);
+    assert.deepEqual(measuring(view.render()).map(rowIdOf), [], "nothing measured anew");
+    await polled(live, TEXTLESS_THINKING.served.written);
+    assert.deepEqual(shown(view).slice(-3), ["Gedacht · 3 s", "Gedacht · 9 s", ANSWERED]);
   }
 });
 

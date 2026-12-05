@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { appHome, focused, home, props, readTextFile, terminals, theme } from "herdr";
 import { askHelper, helperAddress } from "./conversation.js";
-import { WORKING_HEIGHT, drawRow, drawWorking, shownText } from "./rows.js";
+import { WORKING_HEIGHT, drawRow, drawWorking, hasText, shownText } from "./rows.js";
 import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
@@ -209,13 +209,17 @@ export default class Campfire extends View {
     }
   }
 
+  foldable(row) {
+    return row?.kind === "thinking" && row.ms !== undefined && hasText(row);
+  }
+
   folded(row) {
-    return row.kind === "thinking" && row.ms !== undefined && (this.chosen.thinking === "folds") !== this.flipped.has(row.id);
+    return this.foldable(row) && (this.chosen.thinking === "folds") !== this.flipped.has(row.id);
   }
 
   toggle(id, cx) {
     const row = this.rows.find((r) => r.id === id);
-    if (row?.kind !== "thinking" || row.ms === undefined) return;
+    if (!this.foldable(row)) return;
     if (this.flipped.has(id)) this.flipped.delete(id);
     else this.flipped.add(id);
     cx.notify();
