@@ -1,9 +1,6 @@
-// The pair: a terminal and its chat side by side in one row of a tab in
-// herdr's layout document, one of the two hidden. A row of the two alone
-// carries the pair's size, so the panes beside it keep theirs.
+import { onThisMachine } from "./terminals.js";
 
 export const MOD = "campfire";
-// On the terminal, naming its chat's pane.
 export const CHAT_LABEL = "campfire.chat";
 
 function walk(node, visit, parent = null) {
@@ -25,11 +22,12 @@ export function placeOf(doc, test) {
 }
 
 export const isTerminal = (terminal) => (node) => node.content?.terminal === terminal;
-export const isChatOf = (terminal) => (node) => node.content?.mod === MOD && node.content.props?.terminal === terminal;
+const isChat = (node) => node.content?.mod === MOD;
+export const isChatOf = (terminal) => (node) => isChat(node) && node.content.props?.terminal === terminal;
 
 export function terminalOfPane(doc, pane) {
   const node = placeOf(doc, (n) => n.id === pane)?.node;
-  if (node?.content?.mod === MOD) return node.content.props?.terminal ?? null;
+  if (node && isChat(node)) return node.content.props?.terminal ?? null;
   return node?.content?.terminal ?? null;
 }
 
@@ -40,41 +38,49 @@ export function pairOf(doc, terminal) {
   return { row: term.parent, terminal: term.node, chat: chat.node };
 }
 
+export const apartIn = (doc, terminal) =>
+  !pairOf(doc, terminal) && Boolean(placeOf(doc, isTerminal(terminal))) && Boolean(placeOf(doc, isChatOf(terminal)));
+
 const settled = (pair) => Boolean(pair.terminal.hidden) !== Boolean(pair.chat.hidden);
+const shownOf = (pair) => (pair.terminal.hidden ? pair.chat : pair.terminal);
+const hiddenOf = (pair) => (pair.terminal.hidden ? pair.terminal : pair.chat);
 
 function show(pair, view) {
   const [shown, hidden] = view === "terminal" ? [pair.terminal, pair.chat] : [pair.chat, pair.terminal];
   delete shown.hidden;
   hidden.hidden = true;
-  return shown.id;
+  return { shown: shown.id, hidden: hidden.id };
 }
 
 const weightOf = (node) => (node.size === undefined ? 1 : node.size.weight);
 
-// herdr's split puts the chat beside its terminal: in a row of the two, or
-// in the terminal's row among others, each with half the terminal's share.
-function wrap(doc, term, chat, id) {
-  const row = term.parent?.children;
-  if (!row || term.parent !== chat.parent || term.parent.type !== "row") return false;
-  const weights = [weightOf(term.node), weightOf(chat.node)];
-  row.splice(row.indexOf(chat.node), 1);
-  const box = { id, type: "row", children: [term.node, chat.node] };
-  if (weights.every((w) => w !== undefined)) box.size = { weight: weights[0] + weights[1] };
-  else if (term.node.size) box.size = term.node.size;
-  delete term.node.size;
-  delete chat.node.size;
-  row.splice(row.indexOf(term.node), 1, box);
-  return true;
+// herdr's split puts the new pane into its target's row, a pair's row too.
+function boxIn(pair, id, size) {
+  const row = pair.row.children;
+  row.splice(row.indexOf(pair.chat), 1);
+  const box = { id, type: "row", children: [pair.terminal, pair.chat] };
+  if (size) box.size = size;
+  delete pair.terminal.size;
+  delete pair.chat.size;
+  row.splice(row.indexOf(pair.terminal), 1, box);
+}
+
+function bothShare(pair) {
+  const weights = [weightOf(pair.terminal), weightOf(pair.chat)];
+  return weights.every((w) => w !== undefined) ? { weight: weights[0] + weights[1] } : pair.terminal.size;
 }
 
 export function pairIn(doc, terminal, view, id) {
-  let pair = pairOf(doc, terminal);
-  if (pair && settled(pair)) return null;
-  if (pair && pair.row.children.length > 2) {
-    if (!wrap(doc, placeOf(doc, isTerminal(terminal)), placeOf(doc, isChatOf(terminal)), id)) return null;
-    pair = pairOf(doc, terminal);
+  const pair = pairOf(doc, terminal);
+  if (!pair) return null;
+  const crowded = pair.row.children.length > 2;
+  if (settled(pair)) {
+    if (!crowded) return null;
+    boxIn(pair, id, shownOf(pair).size);
+    return { shown: shownOf(pair).id, hidden: hiddenOf(pair).id };
   }
-  return pair ? show(pair, view) : null;
+  if (crowded) boxIn(pair, id, bothShare(pair));
+  return show(pair, view);
 }
 
 export function swapIn(doc, terminal) {
@@ -83,18 +89,34 @@ export function swapIn(doc, terminal) {
   return show(pair, pair.chat.hidden ? "chat" : "terminal");
 }
 
-// Once its chat is gone, herdr gives the pair's place to the terminal, still
-// hidden: shown again, it takes it.
-export function releaseIn(doc, terminal) {
-  const term = placeOf(doc, isTerminal(terminal));
-  if (!term?.node.hidden || placeOf(doc, isChatOf(terminal))) return null;
-  delete term.node.hidden;
-  return term.node.id;
+export function showTerminalIn(doc, terminal) {
+  const pair = pairOf(doc, terminal);
+  if (!pair || !settled(pair) || !pair.terminal.hidden) return null;
+  return show(pair, "terminal");
+}
+
+// herdr keeps `hidden` on what is left of a pair whose other half went while no chat copy could see it.
+export function tidyIn(doc) {
+  const shown = [];
+  const orphans = [];
+  for (const tab of tabsOf(doc)) {
+    if (tab.root) walk(tab.root, (node) => {
+      if (!node.hidden || node.children) return;
+      const terminal = isChat(node) ? node.content.props?.terminal : node.content?.terminal;
+      if (typeof terminal !== "string") return;
+      const pair = pairOf(doc, terminal);
+      if (pair && settled(pair) && (pair.terminal === node || pair.chat === node)) return;
+      delete node.hidden;
+      shown.push(node.id);
+      if (isChat(node) && !placeOf(doc, isTerminal(terminal))) orphans.push(node.id);
+    });
+  }
+  return shown.length ? { shown, orphans } : null;
 }
 
 // Whether the document holds the tabs and panes herdr shows: until it does,
 // herdr has a change it has not written yet, and a write of ours would undo
-// it. Ids of another machine (with a "/") live in that machine's document.
+// it. Ids of another machine live in that machine's document.
 export function inStep(doc, panes, tabs) {
   const docTabs = new Set();
   const docPanes = new Set();
@@ -104,7 +126,6 @@ export function inStep(doc, panes, tabs) {
       if (!node.children) docPanes.add(node.id);
     });
   }
-  const here = (id) => !String(id).includes("/");
   const same = (ids, set) => ids.length === set.size && ids.every((id) => set.has(id));
-  return same(tabs.filter(here), docTabs) && same(panes.filter(here), docPanes);
+  return same(tabs.filter(onThisMachine), docTabs) && same(panes.filter(onThisMachine), docPanes);
 }

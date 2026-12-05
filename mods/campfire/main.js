@@ -4,6 +4,14 @@ import { View, div, image } from "gpui-kit";
 import { Scrollbar, TextView, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, hc, home, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme } from "herdr";
 
+// ==== src/campfire/terminals.js ====
+
+// An id of another machine carries that machine's name before a "/".
+
+export const onThisMachine = (id) => !String(id).includes("/");
+
+export const labelsOf = (list, terminal) => list.find((t) => t.address === terminal)?.labels ?? {};
+
 // ==== src/campfire/conversation.js ====
 
 export const LABEL = "campfire";
@@ -11,10 +19,10 @@ export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
-// A terminal of another machine (a machine/ prefix) is not served yet.
+// A terminal of another machine is not served yet.
 export function helperAddress(list, terminal) {
-  if (!terminal || terminal.includes("/")) return null;
-  const label = list.find((t) => t.address === terminal)?.labels?.[LABEL];
+  if (!terminal || !onThisMachine(terminal)) return null;
+  const label = labelsOf(list, terminal)[LABEL];
   return typeof label === "string" && HELPER_ADDRESS.test(label) ? label : null;
 }
 
@@ -73,12 +81,7 @@ export async function askHelper(address, version = null) {
 
 // ==== src/campfire/pair.js ====
 
-// The pair: a terminal and its chat side by side in one row of a tab in
-// herdr's layout document, one of the two hidden. A row of the two alone
-// carries the pair's size, so the panes beside it keep theirs.
-
 export const MOD = "campfire";
-// On the terminal, naming its chat's pane.
 export const CHAT_LABEL = "campfire.chat";
 
 function walk(node, visit, parent = null) {
@@ -100,11 +103,12 @@ export function placeOf(doc, test) {
 }
 
 export const isTerminal = (terminal) => (node) => node.content?.terminal === terminal;
-export const isChatOf = (terminal) => (node) => node.content?.mod === MOD && node.content.props?.terminal === terminal;
+const isChat = (node) => node.content?.mod === MOD;
+export const isChatOf = (terminal) => (node) => isChat(node) && node.content.props?.terminal === terminal;
 
 export function terminalOfPane(doc, pane) {
   const node = placeOf(doc, (n) => n.id === pane)?.node;
-  if (node?.content?.mod === MOD) return node.content.props?.terminal ?? null;
+  if (node && isChat(node)) return node.content.props?.terminal ?? null;
   return node?.content?.terminal ?? null;
 }
 
@@ -115,41 +119,49 @@ export function pairOf(doc, terminal) {
   return { row: term.parent, terminal: term.node, chat: chat.node };
 }
 
+export const apartIn = (doc, terminal) =>
+  !pairOf(doc, terminal) && Boolean(placeOf(doc, isTerminal(terminal))) && Boolean(placeOf(doc, isChatOf(terminal)));
+
 const settled = (pair) => Boolean(pair.terminal.hidden) !== Boolean(pair.chat.hidden);
+const shownOf = (pair) => (pair.terminal.hidden ? pair.chat : pair.terminal);
+const hiddenOf = (pair) => (pair.terminal.hidden ? pair.terminal : pair.chat);
 
 function show(pair, view) {
   const [shown, hidden] = view === "terminal" ? [pair.terminal, pair.chat] : [pair.chat, pair.terminal];
   delete shown.hidden;
   hidden.hidden = true;
-  return shown.id;
+  return { shown: shown.id, hidden: hidden.id };
 }
 
 const weightOf = (node) => (node.size === undefined ? 1 : node.size.weight);
 
-// herdr's split puts the chat beside its terminal: in a row of the two, or
-// in the terminal's row among others, each with half the terminal's share.
-function wrap(doc, term, chat, id) {
-  const row = term.parent?.children;
-  if (!row || term.parent !== chat.parent || term.parent.type !== "row") return false;
-  const weights = [weightOf(term.node), weightOf(chat.node)];
-  row.splice(row.indexOf(chat.node), 1);
-  const box = { id, type: "row", children: [term.node, chat.node] };
-  if (weights.every((w) => w !== undefined)) box.size = { weight: weights[0] + weights[1] };
-  else if (term.node.size) box.size = term.node.size;
-  delete term.node.size;
-  delete chat.node.size;
-  row.splice(row.indexOf(term.node), 1, box);
-  return true;
+// herdr's split puts the new pane into its target's row, a pair's row too.
+function boxIn(pair, id, size) {
+  const row = pair.row.children;
+  row.splice(row.indexOf(pair.chat), 1);
+  const box = { id, type: "row", children: [pair.terminal, pair.chat] };
+  if (size) box.size = size;
+  delete pair.terminal.size;
+  delete pair.chat.size;
+  row.splice(row.indexOf(pair.terminal), 1, box);
+}
+
+function bothShare(pair) {
+  const weights = [weightOf(pair.terminal), weightOf(pair.chat)];
+  return weights.every((w) => w !== undefined) ? { weight: weights[0] + weights[1] } : pair.terminal.size;
 }
 
 export function pairIn(doc, terminal, view, id) {
-  let pair = pairOf(doc, terminal);
-  if (pair && settled(pair)) return null;
-  if (pair && pair.row.children.length > 2) {
-    if (!wrap(doc, placeOf(doc, isTerminal(terminal)), placeOf(doc, isChatOf(terminal)), id)) return null;
-    pair = pairOf(doc, terminal);
+  const pair = pairOf(doc, terminal);
+  if (!pair) return null;
+  const crowded = pair.row.children.length > 2;
+  if (settled(pair)) {
+    if (!crowded) return null;
+    boxIn(pair, id, shownOf(pair).size);
+    return { shown: shownOf(pair).id, hidden: hiddenOf(pair).id };
   }
-  return pair ? show(pair, view) : null;
+  if (crowded) boxIn(pair, id, bothShare(pair));
+  return show(pair, view);
 }
 
 export function swapIn(doc, terminal) {
@@ -158,18 +170,34 @@ export function swapIn(doc, terminal) {
   return show(pair, pair.chat.hidden ? "chat" : "terminal");
 }
 
-// Once its chat is gone, herdr gives the pair's place to the terminal, still
-// hidden: shown again, it takes it.
-export function releaseIn(doc, terminal) {
-  const term = placeOf(doc, isTerminal(terminal));
-  if (!term?.node.hidden || placeOf(doc, isChatOf(terminal))) return null;
-  delete term.node.hidden;
-  return term.node.id;
+export function showTerminalIn(doc, terminal) {
+  const pair = pairOf(doc, terminal);
+  if (!pair || !settled(pair) || !pair.terminal.hidden) return null;
+  return show(pair, "terminal");
+}
+
+// herdr keeps `hidden` on what is left of a pair whose other half went while no chat copy could see it.
+export function tidyIn(doc) {
+  const shown = [];
+  const orphans = [];
+  for (const tab of tabsOf(doc)) {
+    if (tab.root) walk(tab.root, (node) => {
+      if (!node.hidden || node.children) return;
+      const terminal = isChat(node) ? node.content.props?.terminal : node.content?.terminal;
+      if (typeof terminal !== "string") return;
+      const pair = pairOf(doc, terminal);
+      if (pair && settled(pair) && (pair.terminal === node || pair.chat === node)) return;
+      delete node.hidden;
+      shown.push(node.id);
+      if (isChat(node) && !placeOf(doc, isTerminal(terminal))) orphans.push(node.id);
+    });
+  }
+  return shown.length ? { shown, orphans } : null;
 }
 
 // Whether the document holds the tabs and panes herdr shows: until it does,
 // herdr has a change it has not written yet, and a write of ours would undo
-// it. Ids of another machine (with a "/") live in that machine's document.
+// it. Ids of another machine live in that machine's document.
 export function inStep(doc, panes, tabs) {
   const docTabs = new Set();
   const docPanes = new Set();
@@ -179,9 +207,8 @@ export function inStep(doc, panes, tabs) {
       if (!node.children) docPanes.add(node.id);
     });
   }
-  const here = (id) => !String(id).includes("/");
   const same = (ids, set) => ids.length === set.size && ids.every((id) => set.has(id));
-  return same(tabs.filter(here), docTabs) && same(panes.filter(here), docPanes);
+  return same(tabs.filter(onThisMachine), docTabs) && same(panes.filter(onThisMachine), docPanes);
 }
 
 // ==== lib/text.js ====
@@ -241,6 +268,9 @@ export async function editLayout(edit, wait) {
 
 export const SWAP_NOTICES = {
   title: "Chat",
+  noTerminal: "Kein Terminal: der Tausch gilt dem Terminal oder dem Chat, der die Tastatur hat.",
+  unpaired: "Chat und Terminal dieses Terminals sind kein Paar: sie liegen nicht nebeneinander in einer Zeile, oder keiner der beiden ist versteckt.",
+  noPane: "Das Terminal steht in keinem Bereich von herdr; neben ihm öffnet sich kein Chat.",
   noHelper: "Dieses Terminal hat keinen Helper-Prozess von campfire-claude, also keinen Chat.",
   waiting: "herdr hat seine letzte Änderung am Layout noch nicht gespeichert; versuch es gleich noch einmal.",
   failed: (reason) => `Chat und Terminal ließen sich nicht tauschen: ${reason}`,
@@ -248,21 +278,28 @@ export const SWAP_NOTICES = {
 
 const told = (body, level = "info") => notify({ title: SWAP_NOTICES.title, body, level });
 
+export const closeOrphans = (tidied) => tidied?.orphans.forEach((pane) => run("pane.close", { pane }));
+
 export async function swapPair(asked, focus, wait) {
   let terminal = asked;
   let chat = false;
+  let tidied = null;
   const done = await editLayout((doc) => {
+    tidied = tidyIn(doc);
     terminal = asked ?? focus?.terminal ?? (focus?.pane ? terminalOfPane(doc, focus.pane) : null);
-    if (!terminal) return null;
-    chat = Boolean(placeOf(doc, isChatOf(terminal)));
-    return swapIn(doc, terminal);
+    chat = Boolean(terminal && placeOf(doc, isChatOf(terminal)));
+    const swapped = terminal ? swapIn(doc, terminal) : null;
+    return swapped || tidied ? { swapped } : null;
   }, wait);
   if (done.waiting) return told(SWAP_NOTICES.waiting);
-  if (done.result) return run("pane.focus", { pane: done.result });
-  if (!terminal || chat) return null;
+  closeOrphans(tidied);
+  if (done.result?.swapped) return run("pane.focus", { pane: done.result.swapped.shown });
+  if (!terminal) return told(SWAP_NOTICES.noTerminal);
+  if (chat) return told(SWAP_NOTICES.unpaired);
   if (!helperAddress(terminals(), terminal)) return told(SWAP_NOTICES.noHelper);
   const pane = panes().find((p) => p.terminal === terminal)?.pane;
-  return pane ? run("pane.split", { direction: "right", pane, mod: MOD, props: { terminal, start: "chat" } }) : null;
+  if (!pane) return told(SWAP_NOTICES.noPane);
+  return run("pane.split", { direction: "right", pane, mod: MOD, props: { terminal, start: "chat" } });
 }
 
 // ==== lib/description.js ====
@@ -841,6 +878,11 @@ export const WATCH_MS = 1000;
 export const FETCH_TIMEOUT_MS = 15000;
 export const LIVE_MS = 50;
 export const PAIR_WAIT_MS = 100;
+export const CLOSE_WAIT_MS = 10;
+export const PAIR_BACKOFF_WATCHES = 30;
+export const WAITING_ROUNDS = 3;
+// Long enough for the helper process of a restart inside the process, /clear or /resume to name itself again.
+export const NO_HELPER_WATCHES = 10;
 export const WORKING_ID = "campfire-working";
 // herdr's scroll_to_bottom brings the last item's top on screen: a last row taller than the list would show its start.
 export const END_ID = "campfire-end";
@@ -857,6 +899,10 @@ export const NOTICES = {
   dropped: (n) => (n === 1 ? "1 Zeile des Gesprächs war nicht lesbar und fehlt." : `${n} Zeilen des Gesprächs waren nicht lesbar und fehlen.`),
   noLive: "Live-Updates fehlen: campfire-claude meldet sich nicht. Das Gespräch zeigt den gespeicherten Stand.",
   unpaired: (reason) => `Chat und Terminal ließen sich nicht verbinden: ${reason}`,
+  apart: "Chat und Terminal liegen nicht nebeneinander in einer Zeile: sie sind kein Paar, und der Tausch geht hier nicht.",
+  waiting: "herdr hat seine letzte Änderung am Layout noch nicht gespeichert; Chat und Terminal warten darauf, ein Paar zu werden.",
+  unlabeled: (reason) => `Das Label campfire.chat des Terminals ließ sich nicht schreiben: ${reason}`,
+  closed: (reason) => `Der Chat ist zu, sein Terminal blieb versteckt: ${reason}`,
 };
 
 const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
@@ -874,6 +920,11 @@ function utf8Bytes(text) {
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
 
+async function labelFailure(terminal, pane) {
+  const ran = await hc(["label", terminal, `${CHAT_LABEL}=${pane}`]).catch((e) => ({ code: -1, stdout: "", stderr: e.message }));
+  return ran.code === 0 ? "" : firstLine(ran.stderr || ran.stdout) || `hc label endete mit ${ran.code}`;
+}
+
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 const freshId = () => `s${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
 
@@ -883,8 +934,13 @@ export default class Campfire extends View {
     if (given.overlay) return this.swapOnce(given, cx);
     this.terminal = given.terminal ?? null;
     this.pane = null;
-    this.pairing = "wanted";
+    this.pairing = false;
+    this.panesSeen = null;
+    this.pairRounds = 0;
+    this.pairSkip = 0;
     this.pairProblem = "";
+    this.helperless = 0;
+    this.terminalDue = false;
     this.terminalShown = false;
     this.closing = false;
     this.settingsRead = new Promise((resolve) => (this.settingsReadNow = resolve));
@@ -918,7 +974,6 @@ export default class Campfire extends View {
     this.watch(cx);
   }
 
-  // The pane header's switch opens this mod as an overlay.
   swapOnce(given, cx) {
     this.overlay = given.overlay;
     if (checking()) return;
@@ -936,9 +991,11 @@ export default class Campfire extends View {
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;
+    const address = helperAddress(terminals(), this.terminal);
+    this.helperless = address ? 0 : this.helperless + 1;
+    if (this.helperless === NO_HELPER_WATCHES) this.terminalDue = true;
     this.keepPaired(cx);
     this.followTerminal();
-    const address = helperAddress(terminals(), this.terminal);
     if (address === this.address) return this.poll(address, cx);
     this.address = address;
     if (address) this.load(address, cx);
@@ -962,34 +1019,63 @@ export default class Campfire extends View {
     });
   }
 
+  // Again whenever herdr's panes change, as a pane gone may leave one hidden behind.
   keepPaired(cx) {
-    if (this.pairing !== "wanted" || this.terminal.includes("/") || checking()) return;
-    this.pairing = "running";
+    if (this.pairing || !onThisMachine(this.terminal) || checking()) return;
+    const seen = panes().map((p) => p.pane).sort().join(" ");
+    if (seen === this.panesSeen && !this.terminalDue) return;
+    if (this.pairSkip > 0) return void this.pairSkip--;
+    this.pairing = true;
     cx.spawn(async (cx) => {
       await this.settingsRead;
       const view = props()?.start ?? this.chosen.start;
+      const showTerminal = this.terminalDue;
       let pane = null;
+      let apart = false;
+      let tidied = null;
       try {
         const done = await editLayout((doc) => {
-          const shown = pairIn(doc, this.terminal, view, freshId());
+          const made = pairIn(doc, this.terminal, view, freshId());
+          const paired = (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;
+          tidied = tidyIn(doc);
           pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
-          return shown;
+          apart = apartIn(doc, this.terminal);
+          return paired || tidied ? { paired } : null;
         }, () => cx.sleep(PAIR_WAIT_MS));
-        this.pairing = done.waiting ? "wanted" : "done";
-        this.pairProblem = "";
+        if (done.waiting) this.retryPairing(NOTICES.waiting, WAITING_ROUNDS);
+        else {
+          this.panesSeen = seen;
+          if (showTerminal) this.terminalDue = false;
+          this.pairRounds = 0;
+          this.pairProblem = apart ? NOTICES.apart : "";
+          closeOrphans(tidied);
+          this.keyboardTo(done.result?.paired);
+        }
       } catch (e) {
-        this.pairing = "failed";
-        this.pairProblem = NOTICES.unpaired(firstLine(e.message));
+        this.retryPairing(NOTICES.unpaired(firstLine(e.message)), 1);
       }
-      if (pane) this.own(pane);
+      if (pane) await this.own(pane);
+      this.pairing = false;
       cx.notify();
     });
   }
 
-  own(pane) {
+  retryPairing(problem, shownAfter) {
+    this.pairRounds++;
+    this.pairSkip = Math.min(2 ** (this.pairRounds - 1), PAIR_BACKOFF_WATCHES);
+    if (this.pairRounds >= shownAfter) this.pairProblem = problem;
+  }
+
+  // herdr gives the keyboard to the pane a split opens, which may be the one hidden.
+  keyboardTo(paired) {
+    if (paired && focused()?.pane === paired.hidden) run("pane.focus", { pane: paired.shown });
+  }
+
+  async own(pane) {
     this.pane = pane;
-    const labels = terminals().find((t) => t.address === this.terminal)?.labels ?? {};
-    if (labels[CHAT_LABEL] !== pane) hc(["label", this.terminal, `${CHAT_LABEL}=${pane}`]).catch(() => {});
+    if (labelsOf(terminals(), this.terminal)[CHAT_LABEL] === pane) return;
+    const failure = await labelFailure(this.terminal, pane);
+    if (failure) this.pairProblem = NOTICES.unlabeled(failure);
   }
 
   // Else the chat, maybe hidden, would hold the pair's place alone.
@@ -1003,14 +1089,20 @@ export default class Campfire extends View {
   }
 
   // herdr has removed a closed chat's pane first; on quit it is still there.
-  async close() {
+  async close(cx) {
     if (this.overlay || !this.pane || panes().some((p) => p.pane === this.pane)) return;
-    const labels = terminals().find((t) => t.address === this.terminal)?.labels ?? {};
-    if (labels[CHAT_LABEL] === this.pane) hc(["label", this.terminal, `${CHAT_LABEL}=`]).catch(() => {});
+    const told = (body) => notify({ title: SWAP_NOTICES.title, body, level: "error" });
+    if (labelsOf(terminals(), this.terminal)[CHAT_LABEL] === this.pane) {
+      const failure = await labelFailure(this.terminal, "");
+      if (failure) told(NOTICES.unlabeled(failure));
+    }
+    let tidied = null;
     try {
-      await editLayout((doc) => releaseIn(doc, this.terminal), () => {});
-    } catch {
-      // The terminal stays hidden; nothing in a closing copy can say so.
+      const done = await editLayout((doc) => (tidied = tidyIn(doc)), () => cx.sleep(CLOSE_WAIT_MS));
+      if (done.waiting) told(NOTICES.closed(SWAP_NOTICES.waiting));
+      closeOrphans(tidied);
+    } catch (e) {
+      told(NOTICES.closed(firstLine(e.message)));
     }
   }
 

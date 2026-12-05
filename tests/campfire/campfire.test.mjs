@@ -28,12 +28,13 @@ const chat = await import(pathToFileURL(mainPath).href);
 // `layout` (doc.get, and doc.set of the version read, each in `docCalls`);
 // panes() and spaces() give its panes and tabs, or `paneList`; run(),
 // hc(), notify() and closeOverlay() are recorded in `ran`, `hcCalls`,
-// `notified` and `closed`.
+// `notified` and `closed`; `docAnswer` and `hcAnswer`, where a test sets
+// them, answer first.
 // herdr's layout document: a tab whose root row holds the pair (the
 // terminal hidden, its chat shown) and another terminal, t9.
 const TERM = SAVED_CONVERSATION.terminal;
 const termBlock = (id, terminal = TERM, more = {}) => ({ id, type: "block", content: { terminal }, ...more });
-const chatBlock = (id, props = { terminal: TERM }, more = {}) => ({ id, type: "block", content: { mod: "campfire", props }, ...more });
+const chatBlock = (id, props = SAVED_CONVERSATION.chatProps, more = {}) => ({ id, type: "block", content: { mod: SAVED_CONVERSATION.chatMod, props }, ...more });
 const layoutOf = (root) => ({ spaces: [{ id: "w1", name: "Example Project", tabs: [{ id: "c1", name: "1", root }] }] });
 function pairedLayout({ chatHidden = false } = {}) {
   return layoutOf({
@@ -82,7 +83,7 @@ function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal 
     panes: () => host.paneList ?? panesOf(host.layout.value),
     spaces: () => host.layout.value.spaces.map((space) => ({ id: space.id, tabs: space.tabs.map((tab) => ({ id: tab.id })) })),
     run: (name, args) => (host.ran.push([name, args]), null),
-    hc: async (args) => (host.hcCalls.push(args), { code: 0, stdout: "", stderr: "" }),
+    hc: async (args) => (host.hcCalls.push(args), host.hcAnswer?.(args) ?? { code: 0, stdout: "", stderr: "" }),
     notify: (n) => (host.notified.push(n), "n1"),
     closeOverlay: (id) => (host.closed.push(id), null),
     settingsText,
@@ -160,7 +161,7 @@ function fakeHost({ props = { terminal: SAVED_CONVERSATION.terminal }, terminal 
 }
 
 const ok = (body) => ({ status: 200, body });
-const { label: LABEL, address: ADDRESS, path: PATH, tokenHeader: TOKEN_HEADER } = SAVED_CONVERSATION;
+const { label: LABEL, address: ADDRESS, path: PATH, tokenHeader: TOKEN_HEADER, chatMod: CHAT_MOD, chatLabel: CHAT_LABEL } = SAVED_CONVERSATION;
 const OTHER = "http://127.0.0.1:43124#fedcba9876543210fedcba9876543210";
 // A fetch call as `<url> <token>`, and what a call to the helper at `address` reads as.
 const asked = (call) => `${call.url} ${call.options.headers[TOKEN_HEADER]}`;
@@ -985,8 +986,8 @@ test("a request that gets no answer holds the next ones back until it is overdue
   }
 });
 
-// The pair. A chat copy, or with `overlay` in its props the copy the pane
-// header opens, on herdr's layout document `layout`.
+// The pair. A chat copy, or with `overlay` in its props the overlay copy, on
+// herdr's layout document `layout`.
 async function pairChat({ layout, settingsText = null, props = { terminal: TERM }, focus = { terminal: "t9", pane: "p-other" }, labels = { [LABEL]: ADDRESS } } = {}) {
   const host = fakeHost({ layout, settingsText, props, focus, labels });
   globalThis.__chatHost = host;
@@ -1007,6 +1008,14 @@ const splitBeside = (chatProps = { terminal: TERM }) => layoutOf({
   ],
 });
 const OVERLAY = "mod-campfire";
+// herdr's close(cx), herdr saving its own change while it waits.
+async function closed(view, cx) {
+  let done = false;
+  const closing = view.close(cx).finally(() => (done = true));
+  for (let i = 0; i < 50 && !done; i++) await cx.wake();
+  assert.ok(done, "close() still waits");
+  await closing;
+}
 
 test("a chat split beside its terminal makes the two a pair: one row with the terminal's share, the terminal hidden, every other node as it was", async () => {
   const { host } = await pairChat({ layout: splitBeside() });
@@ -1017,7 +1026,7 @@ test("a chat split beside its terminal makes the two a pair: one row with the te
   assert.match(pair.id, /^s[0-9a-f]{32}$/);
   assert.deepEqual(pair, { id: pair.id, type: "row", size: { weight: 1 }, children: [termBlock("p-term", TERM, { hidden: true }), chatBlock("p-chat")] });
   assert.equal(rootOf(doc).children.length, 2);
-  assert.deepEqual(host.hcCalls, [["label", TERM, "campfire.chat=p-chat"]]);
+  assert.deepEqual(host.hcCalls, [["label", TERM, `${CHAT_LABEL}=p-chat`]]);
 });
 
 test("where herdr's split gave terminal and chat a row of their own, that row is the pair", async () => {
@@ -1077,7 +1086,7 @@ test("the swap, from the chat shown or from the terminal shown, flips which of t
   assert.deepEqual(back.host.ran, [["pane.focus", { pane: "p-chat" }]]);
 });
 
-test("the swap takes the terminal its props name before the focused one, as the pane header gives it", async () => {
+test("the swap takes the terminal its props name before the focused one", async () => {
   const { host } = await pairChat({ layout: pairedLayout(), props: { overlay: OVERLAY, terminal: TERM }, focus: { pane: "p-other", terminal: "t9" } });
   assert.deepEqual(written(host), [pairedLayout({ chatHidden: true })]);
 });
@@ -1101,7 +1110,7 @@ test("for a terminal whose Claude Code session runs with its helper process and 
   const lone = layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9"), termBlock("p-term")] });
   const { host } = await pairChat({ layout: lone, props: { overlay: OVERLAY }, focus: { pane: "p-term", terminal: TERM } });
   assert.deepEqual(written(host), []);
-  assert.deepEqual(host.ran, [["pane.split", { direction: "right", pane: "p-term", mod: "campfire", props: { terminal: TERM, start: "chat" } }]]);
+  assert.deepEqual(host.ran, [["pane.split", { direction: "right", pane: "p-term", mod: CHAT_MOD, props: { ...SAVED_CONVERSATION.chatProps, start: "chat" } }]]);
   assert.deepEqual(host.closed, [OVERLAY]);
   const split = layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9"), termBlock("p-term", TERM, { size: { weight: 0.5 } }), chatBlock("p-chat", { terminal: TERM, start: "chat" }, { size: { weight: 0.5 } })] });
   const opened = await pairChat({ layout: split, settingsText: '{"start":"terminal"}', props: { terminal: TERM, start: "chat" } });
@@ -1122,7 +1131,7 @@ test("a terminal without Claude Code gets no chat: the swap opens none and says 
 const chatClosed = ({ termHidden = true } = {}) => layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9", { size: { weight: 1 } }), termBlock("p-term", TERM, { size: { weight: 1 }, ...(termHidden ? { hidden: true } : {}) })] });
 
 test("closing the chat shows its terminal again in the pair's place once herdr has saved the close, and frees the terminal's label", async () => {
-  const { view, host } = await pairChat({ layout: pairedLayout(), labels: { [LABEL]: ADDRESS, "campfire.chat": "p-chat" } });
+  const { view, cx, host } = await pairChat({ layout: pairedLayout(), labels: { [LABEL]: ADDRESS, [CHAT_LABEL]: "p-chat" } });
   host.hcCalls.length = 0;
   host.paneList = panesOf(host.layout.value).filter((p) => p.pane !== "p-chat");
   let gets = 0;
@@ -1131,28 +1140,30 @@ test("closing the chat shows its terminal again in the pair's place once herdr h
     host.layout = { value: chatClosed(), version: 2 };
     return null;
   };
-  await view.close();
+  await closed(view, cx);
   assert.equal(gets, 2, "read again while the document still held the chat");
+  assert.ok(cx.sleeping.length === 0 && host.docCalls.length > 2);
   assert.deepEqual(written(host), [chatClosed({ termHidden: false })]);
-  assert.deepEqual(host.hcCalls, [["label", TERM, "campfire.chat="]]);
+  assert.deepEqual(host.hcCalls, [["label", TERM, `${CHAT_LABEL}=`]]);
+  assert.deepEqual(host.notified, []);
 });
 
 test("ending the session closes the chat as campfire-claude asks: a chat that was hidden leaves its terminal as it was; one that was shown, its terminal shown again", async () => {
   const hidden = await pairChat({ layout: pairedLayout({ chatHidden: true }) });
   hidden.host.layout = { value: chatClosed({ termHidden: false }), version: 2 };
   hidden.host.paneList = null;
-  await hidden.view.close();
+  await closed(hidden.view, hidden.cx);
   assert.deepEqual(written(hidden.host), []);
   const shown = await pairChat({ layout: pairedLayout() });
   shown.host.layout = { value: chatClosed(), version: 2 };
-  await shown.view.close();
+  await closed(shown.view, shown.cx);
   assert.deepEqual(written(shown.host), [chatClosed({ termHidden: false })]);
 });
 
 test("when herdr quits, the chat's pane is still there, and the pair stays as it is", async () => {
-  const { view, host } = await pairChat({ layout: pairedLayout() });
+  const { view, cx, host } = await pairChat({ layout: pairedLayout() });
   const reads = host.docCalls.length;
-  await view.close();
+  await closed(view, cx);
   assert.equal(host.docCalls.length, reads);
   assert.deepEqual(written(host), []);
 });
@@ -1187,4 +1198,252 @@ test("where herdr's layout document cannot be read, the chat says so in a line b
 test("mod.open opens campfire as a popup of one pixel without a frame: the copy that swaps the pair", () => {
   const { overlay } = JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8"));
   assert.deepEqual(overlay, { kind: "popup", width: 1, height: 1, frame: "none" });
+});
+
+const withTab = (doc, root, id = "c2") => ({ spaces: [{ ...doc.spaces[0], tabs: [...doc.spaces[0].tabs, { id, name: "2", root }] }] });
+const bodies = (host) => host.notified.map((n) => n.body);
+async function overlayOn(host, cx = fakeCx()) {
+  globalThis.__chatHost = host;
+  new chat.default().init(host.copyProps, cx);
+  await settle();
+  return cx;
+}
+
+test('with "start": "terminal" the keyboard goes from the hidden chat, which herdr\'s split gave it, to the terminal; with "start": "chat" it stays in the chat', async () => {
+  const { host } = await pairChat({ layout: splitBeside(), settingsText: '{"start":"terminal"}', focus: { pane: "p-chat", terminal: null } });
+  assert.deepEqual(host.ran, [["pane.focus", { pane: "p-term" }]]);
+  const shown = await pairChat({ layout: splitBeside(), focus: { pane: "p-chat", terminal: null } });
+  assert.deepEqual(shown.host.ran, []);
+});
+
+test("a split of a pair's shown pane, which herdr puts in the pair's row, moves the pair into a row of its own with the shown pane's share, so a swap leaves the new pane's width as it is", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout() });
+  assert.deepEqual(written(host), []);
+  host.layout = { value: layoutOf({ id: "s-root", type: "row", children: [
+    termBlock("p-other", "t9", { size: { weight: 1 } }),
+    { id: "s-pair", type: "row", size: { weight: 1 }, children: [termBlock("p-term", TERM, { hidden: true }), chatBlock("p-chat", undefined, { size: { weight: 0.5 } }), termBlock("p-new", "t12", { size: { weight: 0.5 } })] },
+  ] }), version: 2 };
+  await cx.tick();
+  assert.equal(written(host).length, 1);
+  const [other, row] = rootOf(written(host)[0]).children;
+  assert.deepEqual(other, termBlock("p-other", "t9", { size: { weight: 1 } }));
+  const [box, added] = row.children;
+  assert.deepEqual(row, { id: "s-pair", type: "row", size: { weight: 1 }, children: [box, termBlock("p-new", "t12", { size: { weight: 0.5 } })] });
+  assert.deepEqual(box, { id: box.id, type: "row", size: { weight: 0.5 }, children: [termBlock("p-term", TERM, { hidden: true }), chatBlock("p-chat")] });
+  assert.ok(added);
+});
+
+test("a write herdr refuses, as it saved a change of its own since the read, is read and made again", async () => {
+  const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
+  let refused = false;
+  host.docAnswer = (request) => {
+    if (request.method !== "doc.set" || refused) return null;
+    refused = true;
+    host.layout = { ...host.layout, version: host.layout.version + 1 };
+    return null;
+  };
+  const cx = fakeCx();
+  globalThis.__chatHost = host;
+  const view = new chat.default();
+  view.init(host.copyProps, cx);
+  await settle();
+  await cx.wake();
+  assert.deepEqual(host.docCalls.map((c) => c.method), ["doc.get", "doc.set", "doc.get", "doc.set"]);
+  assert.equal(host.layout.version, 3);
+  assert.equal(rootOf(host.layout.value).children[1].children[0].hidden, true);
+  assert.equal(byId(view.render(), "campfire-pair"), null);
+});
+
+test("where herdr's layout document cannot be read, the chat tries again a watch later, then less and less often, and the line goes once the pair is made", async () => {
+  const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
+  host.docAnswer = () => ({ error: { message: "no document herdr-app" } });
+  const cx = fakeCx();
+  globalThis.__chatHost = host;
+  const view = new chat.default();
+  view.init(host.copyProps, cx);
+  await settle();
+  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unpaired("no document herdr-app"));
+  const reads = host.docCalls.length;
+  await cx.tick();
+  assert.equal(host.docCalls.length, reads, "skips one watch");
+  await cx.tick();
+  assert.equal(host.docCalls.length, reads + 1);
+  await cx.tick();
+  await cx.tick();
+  assert.equal(host.docCalls.length, reads + 1, "skips two watches");
+  host.docAnswer = null;
+  await cx.tick();
+  assert.equal(written(host).length, 1);
+  assert.equal(byId(view.render(), "campfire-pair"), null);
+});
+
+test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line", async () => {
+  const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
+  host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
+  const cx = fakeCx();
+  globalThis.__chatHost = host;
+  const view = new chat.default();
+  view.init(host.copyProps, cx);
+  await settle();
+  const round = async () => {
+    for (let i = 0; i < 25; i++) await cx.wake();
+  };
+  const line = () => byId(view.render(), "campfire-pair");
+  await round();
+  assert.equal(host.docCalls.length, 20);
+  for (const skipped of [1, 2]) {
+    for (let i = 0; i < skipped; i++) await cx.tick();
+    assert.equal(host.docCalls.length, 20 * skipped, `skips ${skipped} watch(es)`);
+    assert.equal(line(), null);
+    await cx.tick();
+    await round();
+    assert.equal(host.docCalls.length, 20 * (skipped + 1));
+  }
+  assert.equal(textOf(line()), chat.NOTICES.waiting);
+  assert.deepEqual(written(host), []);
+});
+
+test("a swap that finds herdr's panes and the document still disagreeing after 20 reads writes nothing and says so", async () => {
+  const host = fakeHost({ layout: pairedLayout(), props: { overlay: OVERLAY }, focus: { pane: "p-chat", terminal: null } });
+  host.paneList = panesOf(host.layout.value).filter((p) => p.pane !== "p-other");
+  const cx = await overlayOn(host);
+  for (let i = 0; i < 25; i++) await cx.wake();
+  assert.equal(host.docCalls.length, 20);
+  assert.deepEqual(written(host), []);
+  assert.deepEqual(bodies(host), [chat.SWAP_NOTICES.waiting]);
+  assert.deepEqual(host.closed, [OVERLAY]);
+});
+
+test("while herdr-app check loads it, neither a chat nor the overlay copy reads the layout document", async () => {
+  for (const props of [{ terminal: TERM }, { overlay: OVERLAY }]) {
+    const host = fakeHost({ layout: splitBeside(), props, labels: { [LABEL]: ADDRESS }, focus: { pane: "p-term", terminal: TERM } });
+    host.checking = () => true;
+    const cx = await overlayOn(host);
+    await cx.tick();
+    assert.deepEqual(host.docCalls, []);
+    assert.deepEqual(host.ran, []);
+  }
+});
+
+test("panes and tabs of another machine, which live in that machine's document, do not hold the pair back; a chat of another machine's terminal makes none", async () => {
+  const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
+  host.paneList = [...panesOf(host.layout.value), { pane: "m2/p1", tab: "m2/c1", terminal: "m2/t1" }];
+  const spacesOf = host.spaces;
+  host.spaces = () => [...spacesOf(), { id: "m2/w1", tabs: [{ id: "m2/c1" }] }];
+  await overlayOn(host);
+  assert.equal(written(host).length, 1);
+  const remote = fakeHost({ layout: splitBeside({ terminal: "m2/t7" }), props: { terminal: "m2/t7" } });
+  const cx = await overlayOn(remote);
+  await cx.tick();
+  assert.deepEqual(remote.docCalls, []);
+});
+
+test("a swap for a terminal whose chat is not its pair yet opens no second chat, writes nothing and says why", async () => {
+  for (const layout of [splitBeside(), layoutOf({ id: "s-root", type: "row", children: [termBlock("p-term"), chatBlock("p-chat")] })]) {
+    const { host } = await pairChat({ layout, props: { overlay: OVERLAY }, focus: { pane: "p-term", terminal: TERM } });
+    assert.deepEqual(host.ran, []);
+    assert.deepEqual(written(host), []);
+    assert.deepEqual(bodies(host), [chat.SWAP_NOTICES.unpaired]);
+    assert.deepEqual(host.closed, [OVERLAY]);
+  }
+});
+
+test("a swap with no terminal to name, or for a terminal herdr shows in no pane, does nothing and says why", async () => {
+  const none = await pairChat({ layout: pairedLayout(), props: { overlay: OVERLAY }, focus: null });
+  assert.deepEqual(bodies(none.host), [chat.SWAP_NOTICES.noTerminal]);
+  assert.deepEqual([none.host.ran, written(none.host), none.host.closed], [[], [], [OVERLAY]]);
+  const lost = await pairChat({ layout: layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9")] }), props: { overlay: OVERLAY, terminal: TERM }, focus: null });
+  assert.deepEqual(bodies(lost.host), [chat.SWAP_NOTICES.noPane]);
+  assert.deepEqual([lost.host.ran, written(lost.host), lost.host.closed], [[], [], [OVERLAY]]);
+});
+
+test("a chat beside its terminal in a column makes no pair and says so in a line", async () => {
+  const { view, host } = await pairChat({ layout: layoutOf({ id: "s-root", type: "column", children: [termBlock("p-term"), chatBlock("p-chat")] }) });
+  assert.deepEqual(written(host), []);
+  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.apart);
+});
+
+test("a chat whose terminal herdr does not list yet is not closed for it", async () => {
+  const { cx, host } = await pairChat({ layout: layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9"), chatBlock("p-chat")] }) });
+  await cx.tick();
+  await cx.tick();
+  assert.deepEqual(host.ran, []);
+});
+
+test("closing a chat that its terminal's label does not name leaves the label to the chat it names", async () => {
+  const { view, cx, host } = await pairChat({ layout: pairedLayout(), labels: { [LABEL]: ADDRESS, [CHAT_LABEL]: "p-chat2" } });
+  host.hcCalls.length = 0;
+  host.layout = { value: chatClosed(), version: 2 };
+  await closed(view, cx);
+  assert.deepEqual(host.hcCalls, []);
+});
+
+test("a bad value of one setting leaves the other as set, and each problem has its part of the line", async () => {
+  const thinking = '„thinking“ in ~/.config/herdr-app/campfire/settings.json ist "open", nicht "shown", "folds" oder "hidden"; es gilt "folds"';
+  const { view, host } = await pairChat({ layout: splitBeside(), settingsText: '{"thinking":"open","start":"terminal"}' });
+  assert.equal(textOf(byId(view.render(), "campfire-settings")), thinking);
+  assert.deepEqual(rootOf(written(host)[0]).children[1].children, [termBlock("p-term"), chatBlock("p-chat", undefined, { hidden: true })]);
+  const both = await pairChat({ layout: splitBeside(), settingsText: '{"thinking":"open","start":"x"}' });
+  assert.equal(textOf(byId(both.view.render(), "campfire-settings")), `${thinking}; „start“ in ~/.config/herdr-app/campfire/settings.json ist "x", nicht "chat" oder "terminal"; es gilt "chat"`);
+});
+
+test("a terminal left hidden without its chat, as where herdr did not call the chat's close(), is shown again by any chat once herdr's panes change", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout() });
+  const left = withTab(pairedLayout(), termBlock("p-left", "t5", { hidden: true }));
+  host.layout = { value: left, version: 2 };
+  await cx.tick();
+  assert.deepEqual(written(host), [withTab(pairedLayout(), termBlock("p-left", "t5"))]);
+  assert.deepEqual(host.ran, []);
+});
+
+test("a chat left hidden whose terminal is in no tab, which herdr starts no copy of, is shown and closed by any chat once herdr's panes change", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout() });
+  host.layout = { value: withTab(pairedLayout(), chatBlock("p-lone", { terminal: "t5" }, { hidden: true })), version: 2 };
+  await cx.tick();
+  assert.deepEqual(written(host), [withTab(pairedLayout(), chatBlock("p-lone", { terminal: "t5" }))]);
+  assert.deepEqual(host.ran, [["pane.close", { pane: "p-lone" }]]);
+});
+
+test("the swap shows a terminal left hidden without its chat, and opens its chat where its session has a helper process", async () => {
+  const left = layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9"), termBlock("p-term", TERM, { hidden: true })] });
+  const { host } = await pairChat({ layout: left, props: { overlay: OVERLAY }, focus: { pane: "p-term", terminal: TERM } });
+  assert.deepEqual(written(host), [layoutOf({ id: "s-root", type: "row", children: [termBlock("p-other", "t9"), termBlock("p-term")] })]);
+  assert.deepEqual(host.ran, [["pane.split", { direction: "right", pane: "p-term", mod: CHAT_MOD, props: { ...SAVED_CONVERSATION.chatProps, start: "chat" } }]]);
+});
+
+test("a chat shown whose terminal's helper process has been gone for ten watches, as after Claude Code ended by a signal in a shell, shows its terminal again and gives it the keyboard", async () => {
+  const { cx, host } = await pairChat({ layout: pairedLayout(), focus: { pane: "p-chat", terminal: null } });
+  delete host.terminalList[0].labels[LABEL];
+  for (let i = 1; i < chat.NO_HELPER_WATCHES; i++) await cx.tick();
+  assert.deepEqual(written(host), [], "a helper process started again takes a moment");
+  await cx.tick();
+  assert.deepEqual(written(host), [pairedLayout({ chatHidden: true })]);
+  assert.deepEqual(host.ran, [["pane.focus", { pane: "p-term" }]]);
+  await cx.tick();
+  assert.equal(written(host).length, 1);
+});
+
+test("where hc cannot write the terminal's label, the chat says so in a line below the conversation", async () => {
+  const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
+  host.hcAnswer = () => ({ code: 1, stdout: "", stderr: "hc: no terminal t7\nmore" });
+  const view = new chat.default();
+  globalThis.__chatHost = host;
+  view.init(host.copyProps, fakeCx());
+  await settle();
+  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unlabeled("hc: no terminal t7"));
+});
+
+test("a closed chat whose terminal's label cannot be cleared, or whose terminal it cannot show again, says so in a notification", async () => {
+  const { view, cx, host } = await pairChat({ layout: pairedLayout(), labels: { [LABEL]: ADDRESS, [CHAT_LABEL]: "p-chat" } });
+  host.hcAnswer = () => ({ code: 1, stdout: "", stderr: "hc: gone" });
+  host.layout = { value: chatClosed(), version: 2 };
+  await closed(view, cx);
+  assert.deepEqual(bodies(host), [chat.NOTICES.unlabeled("hc: gone")]);
+  assert.deepEqual(written(host), [chatClosed({ termHidden: false })]);
+  const stuck = await pairChat({ layout: pairedLayout() });
+  stuck.host.layout = { value: chatClosed(), version: 2 };
+  stuck.host.paneList = [...panesOf(chatClosed()), { pane: "p-new", tab: "c1", terminal: "t12" }];
+  await closed(stuck.view, stuck.cx);
+  assert.deepEqual(written(stuck.host), []);
+  assert.deepEqual(bodies(stuck.host), [chat.NOTICES.closed(chat.SWAP_NOTICES.waiting)]);
 });
