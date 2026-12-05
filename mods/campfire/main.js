@@ -2,7 +2,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { Scrollbar, TextView, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, focused, home, props, readTextFile, settings, terminals, theme } from "herdr";
+import { appHome, checking, closeOverlay, exec, focused, hc, home, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme } from "herdr";
 
 // ==== src/campfire/conversation.js ====
 
@@ -69,6 +69,200 @@ export async function askHelper(address, version = null) {
   } catch (e) {
     return { status: "failed", reason: e.message };
   }
+}
+
+// ==== src/campfire/pair.js ====
+
+// The pair: a terminal and its chat side by side in one row of a tab in
+// herdr's layout document, one of the two hidden. A row of the two alone
+// carries the pair's size, so the panes beside it keep theirs.
+
+export const MOD = "campfire";
+// On the terminal, naming its chat's pane.
+export const CHAT_LABEL = "campfire.chat";
+
+function walk(node, visit, parent = null) {
+  visit(node, parent);
+  for (const child of node.children ?? []) walk(child, visit, node);
+}
+
+const tabsOf = (doc) => (doc?.spaces ?? []).flatMap((space) => space.tabs ?? []);
+
+export function placeOf(doc, test) {
+  for (const tab of tabsOf(doc)) {
+    let found = null;
+    if (tab.root) walk(tab.root, (node, parent) => {
+      if (!found && test(node)) found = { node, parent, tab };
+    });
+    if (found) return found;
+  }
+  return null;
+}
+
+export const isTerminal = (terminal) => (node) => node.content?.terminal === terminal;
+export const isChatOf = (terminal) => (node) => node.content?.mod === MOD && node.content.props?.terminal === terminal;
+
+export function terminalOfPane(doc, pane) {
+  const node = placeOf(doc, (n) => n.id === pane)?.node;
+  if (node?.content?.mod === MOD) return node.content.props?.terminal ?? null;
+  return node?.content?.terminal ?? null;
+}
+
+export function pairOf(doc, terminal) {
+  const term = placeOf(doc, isTerminal(terminal));
+  const chat = placeOf(doc, isChatOf(terminal));
+  if (!term || !chat || !term.parent || term.parent !== chat.parent || term.parent.type !== "row") return null;
+  return { row: term.parent, terminal: term.node, chat: chat.node };
+}
+
+const settled = (pair) => Boolean(pair.terminal.hidden) !== Boolean(pair.chat.hidden);
+
+function show(pair, view) {
+  const [shown, hidden] = view === "terminal" ? [pair.terminal, pair.chat] : [pair.chat, pair.terminal];
+  delete shown.hidden;
+  hidden.hidden = true;
+  return shown.id;
+}
+
+const weightOf = (node) => (node.size === undefined ? 1 : node.size.weight);
+
+// herdr's split puts the chat beside its terminal: in a row of the two, or
+// in the terminal's row among others, each with half the terminal's share.
+function wrap(doc, term, chat, id) {
+  const row = term.parent?.children;
+  if (!row || term.parent !== chat.parent || term.parent.type !== "row") return false;
+  const weights = [weightOf(term.node), weightOf(chat.node)];
+  row.splice(row.indexOf(chat.node), 1);
+  const box = { id, type: "row", children: [term.node, chat.node] };
+  if (weights.every((w) => w !== undefined)) box.size = { weight: weights[0] + weights[1] };
+  else if (term.node.size) box.size = term.node.size;
+  delete term.node.size;
+  delete chat.node.size;
+  row.splice(row.indexOf(term.node), 1, box);
+  return true;
+}
+
+export function pairIn(doc, terminal, view, id) {
+  let pair = pairOf(doc, terminal);
+  if (pair && settled(pair)) return null;
+  if (pair && pair.row.children.length > 2) {
+    if (!wrap(doc, placeOf(doc, isTerminal(terminal)), placeOf(doc, isChatOf(terminal)), id)) return null;
+    pair = pairOf(doc, terminal);
+  }
+  return pair ? show(pair, view) : null;
+}
+
+export function swapIn(doc, terminal) {
+  const pair = pairOf(doc, terminal);
+  if (!pair || !settled(pair)) return null;
+  return show(pair, pair.chat.hidden ? "chat" : "terminal");
+}
+
+// Once its chat is gone, herdr gives the pair's place to the terminal, still
+// hidden: shown again, it takes it.
+export function releaseIn(doc, terminal) {
+  const term = placeOf(doc, isTerminal(terminal));
+  if (!term?.node.hidden || placeOf(doc, isChatOf(terminal))) return null;
+  delete term.node.hidden;
+  return term.node.id;
+}
+
+// Whether the document holds the tabs and panes herdr shows: until it does,
+// herdr has a change it has not written yet, and a write of ours would undo
+// it. Ids of another machine (with a "/") live in that machine's document.
+export function inStep(doc, panes, tabs) {
+  const docTabs = new Set();
+  const docPanes = new Set();
+  for (const tab of tabsOf(doc)) {
+    docTabs.add(tab.id);
+    if (tab.root) walk(tab.root, (node) => {
+      if (!node.children) docPanes.add(node.id);
+    });
+  }
+  const here = (id) => !String(id).includes("/");
+  const same = (ids, set) => ids.length === set.size && ids.every((id) => set.has(id));
+  return same(tabs.filter(here), docTabs) && same(panes.filter(here), docPanes);
+}
+
+// ==== lib/text.js ====
+
+const lastJoined = (texts, word) => (texts.length > 1 ? `${texts.slice(0, -1).join(", ")} ${word} ${texts.at(-1)}` : texts.join(""));
+
+export const firstLine = (text) => String(text ?? "").trim().split("\n")[0];
+export const andJoined = (texts) => lastJoined(texts, "und");
+export const orJoined = (texts) => lastJoined(texts, "oder");
+
+// ==== src/campfire/layout.js ====
+
+export const LAYOUT_DOC = "herdr-app";
+export const EDIT_TRIES = 20;
+const HELLO = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { generation: 1 } });
+// hc connect takes its requests on stdin, which exec does not give a program.
+const PIPED = 'printf "%s\\n%s\\n" "$1" "$2" | hc connect';
+
+function parsed(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+async function rpc(method, params) {
+  const request = JSON.stringify({ jsonrpc: "2.0", id: 2, method, params });
+  const ran = await exec("sh", ["-c", PIPED, "sh", HELLO, request]);
+  const answer = ran.stdout.split("\n").map(parsed).find((message) => message?.id === 2);
+  if (!answer) throw new Error(firstLine(ran.stderr || ran.stdout) || `hc connect endete mit ${ran.code}`);
+  if (answer.error) throw Object.assign(new Error(answer.error.message ?? `${method} schlug fehl`), { kind: answer.error.data?.kind ?? null });
+  return answer.result;
+}
+
+const herdrTabs = () => spaces().flatMap((space) => space.tabs.map((tab) => tab.id));
+
+export async function editLayout(edit, wait) {
+  for (let tried = 1; ; tried++) {
+    const { value, version } = await rpc("doc.get", { name: LAYOUT_DOC });
+    if (inStep(value, panes().map((pane) => pane.pane), herdrTabs())) {
+      const result = edit(value);
+      if (result === null) return { result };
+      try {
+        await rpc("doc.set", { name: LAYOUT_DOC, value, version });
+        return { result };
+      } catch (e) {
+        if (e.kind !== "conflict") throw e;
+      }
+    }
+    if (tried >= EDIT_TRIES) return { waiting: true };
+    await wait();
+  }
+}
+
+// ==== src/campfire/swap.js ====
+
+export const SWAP_NOTICES = {
+  title: "Chat",
+  noHelper: "Dieses Terminal hat keinen Helper-Prozess von campfire-claude, also keinen Chat.",
+  waiting: "herdr hat seine letzte Änderung am Layout noch nicht gespeichert; versuch es gleich noch einmal.",
+  failed: (reason) => `Chat und Terminal ließen sich nicht tauschen: ${reason}`,
+};
+
+const told = (body, level = "info") => notify({ title: SWAP_NOTICES.title, body, level });
+
+export async function swapPair(asked, focus, wait) {
+  let terminal = asked;
+  let chat = false;
+  const done = await editLayout((doc) => {
+    terminal = asked ?? focus?.terminal ?? (focus?.pane ? terminalOfPane(doc, focus.pane) : null);
+    if (!terminal) return null;
+    chat = Boolean(placeOf(doc, isChatOf(terminal)));
+    return swapIn(doc, terminal);
+  }, wait);
+  if (done.waiting) return told(SWAP_NOTICES.waiting);
+  if (done.result) return run("pane.focus", { pane: done.result });
+  if (!terminal || chat) return null;
+  if (!helperAddress(terminals(), terminal)) return told(SWAP_NOTICES.noHelper);
+  const pane = panes().find((p) => p.terminal === terminal)?.pane;
+  return pane ? run("pane.split", { direction: "right", pane, mod: MOD, props: { terminal, start: "chat" } }) : null;
 }
 
 // ==== lib/description.js ====
@@ -577,14 +771,6 @@ export function drawRow(row, t, prefix, folded = false) {
     .child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true));
 }
 
-// ==== lib/text.js ====
-
-const lastJoined = (texts, word) => (texts.length > 1 ? `${texts.slice(0, -1).join(", ")} ${word} ${texts.at(-1)}` : texts.join(""));
-
-export const firstLine = (text) => String(text ?? "").trim().split("\n")[0];
-export const andJoined = (texts) => lastJoined(texts, "und");
-export const orJoined = (texts) => lastJoined(texts, "oder");
-
 // ==== lib/settings.js ====
 
 // No import of herdr: scripts/check-private.mjs loads lasso's config.js, and
@@ -616,18 +802,22 @@ export function readSettings(text, name) {
 
 export const SETTINGS_FOLDER = "campfire";
 export const THINKING = ["shown", "folds", "hidden"];
-export const CHAT_DEFAULTS = { thinking: "folds" };
+export const STARTS = ["chat", "terminal"];
+export const CHAT_DEFAULTS = { thinking: "folds", start: "chat" };
+const CHOICES = { thinking: THINKING, start: STARTS };
 
 export function chatSettings(read, name) {
   if ("error" in read) return { chosen: CHAT_DEFAULTS, problem: unreadableFile(name, read.error) };
   const { settings, errors } = readSettings(read.text, name);
   if (!settings) return { chosen: CHAT_DEFAULTS, problem: errors[0] };
-  const thinking = settings.thinking ?? CHAT_DEFAULTS.thinking;
-  if (!THINKING.includes(thinking)) {
-    const allowed = orJoined(THINKING.map((v) => `"${v}"`));
-    return { chosen: CHAT_DEFAULTS, problem: `„thinking“ in ${name} ist ${JSON.stringify(thinking)}, nicht ${allowed}; es gilt "${CHAT_DEFAULTS.thinking}"` };
+  const chosen = { ...CHAT_DEFAULTS };
+  const problems = [];
+  for (const [key, allowed] of Object.entries(CHOICES)) {
+    const value = settings[key] ?? CHAT_DEFAULTS[key];
+    if (allowed.includes(value)) chosen[key] = value;
+    else problems.push(`„${key}“ in ${name} ist ${JSON.stringify(value)}, nicht ${orJoined(allowed.map((v) => `"${v}"`))}; es gilt "${CHAT_DEFAULTS[key]}"`);
   }
-  return { chosen: { thinking }, problem: "" };
+  return { chosen, problem: problems.join("; ") };
 }
 
 // ==== lib/zoom.js ====
@@ -650,6 +840,7 @@ export const ESTIMATED_HEIGHT = 44;
 export const WATCH_MS = 1000;
 export const FETCH_TIMEOUT_MS = 15000;
 export const LIVE_MS = 50;
+export const PAIR_WAIT_MS = 100;
 export const WORKING_ID = "campfire-working";
 // herdr's scroll_to_bottom brings the last item's top on screen: a last row taller than the list would show its start.
 export const END_ID = "campfire-end";
@@ -665,6 +856,7 @@ export const NOTICES = {
   failed: (reason) => `Das Gespräch ist nicht erreichbar: ${reason}`,
   dropped: (n) => (n === 1 ? "1 Zeile des Gesprächs war nicht lesbar und fehlt." : `${n} Zeilen des Gesprächs waren nicht lesbar und fehlen.`),
   noLive: "Live-Updates fehlen: campfire-claude meldet sich nicht. Das Gespräch zeigt den gespeicherten Stand.",
+  unpaired: (reason) => `Chat und Terminal ließen sich nicht verbinden: ${reason}`,
 };
 
 const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
@@ -682,9 +874,20 @@ function utf8Bytes(text) {
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
 
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const freshId = () => `s${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+
 export default class Campfire extends View {
   init(_props, cx) {
-    this.terminal = props()?.terminal ?? focused()?.terminal ?? null;
+    const given = props() ?? {};
+    if (given.overlay) return this.swapOnce(given, cx);
+    this.terminal = given.terminal ?? null;
+    this.pane = null;
+    this.pairing = "wanted";
+    this.pairProblem = "";
+    this.terminalShown = false;
+    this.closing = false;
+    this.settingsRead = new Promise((resolve) => (this.settingsReadNow = resolve));
     this.address = null;
     this.status = this.terminal ? "noHelper" : "noTerminal";
     this.reason = "";
@@ -715,10 +918,26 @@ export default class Campfire extends View {
     this.watch(cx);
   }
 
+  // The pane header's switch opens this mod as an overlay.
+  swapOnce(given, cx) {
+    this.overlay = given.overlay;
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      try {
+        await swapPair(given.terminal ?? null, focused(), () => cx.sleep(PAIR_WAIT_MS));
+      } catch (e) {
+        notify({ title: SWAP_NOTICES.title, body: SWAP_NOTICES.failed(firstLine(e.message)), level: "error" });
+      }
+      closeOverlay(this.overlay);
+    });
+  }
+
   watch(cx) {
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;
+    this.keepPaired(cx);
+    this.followTerminal();
     const address = helperAddress(terminals(), this.terminal);
     if (address === this.address) return this.poll(address, cx);
     this.address = address;
@@ -734,12 +953,65 @@ export default class Campfire extends View {
       const read = await readSettingsFile(readTextFile, path);
       this.readingSettings = false;
       const { chosen, problem } = chatSettings(read, shownPath(path, home()));
-      if (chosen.thinking === this.chosen.thinking && problem === this.settingsProblem) return;
+      this.settingsReadNow();
+      if (JSON.stringify(chosen) === JSON.stringify(this.chosen) && problem === this.settingsProblem) return;
       this.chosen = chosen;
       this.settingsProblem = problem;
       this.takeRows();
       cx.notify();
     });
+  }
+
+  keepPaired(cx) {
+    if (this.pairing !== "wanted" || this.terminal.includes("/") || checking()) return;
+    this.pairing = "running";
+    cx.spawn(async (cx) => {
+      await this.settingsRead;
+      const view = props()?.start ?? this.chosen.start;
+      let pane = null;
+      try {
+        const done = await editLayout((doc) => {
+          const shown = pairIn(doc, this.terminal, view, freshId());
+          pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
+          return shown;
+        }, () => cx.sleep(PAIR_WAIT_MS));
+        this.pairing = done.waiting ? "wanted" : "done";
+        this.pairProblem = "";
+      } catch (e) {
+        this.pairing = "failed";
+        this.pairProblem = NOTICES.unpaired(firstLine(e.message));
+      }
+      if (pane) this.own(pane);
+      cx.notify();
+    });
+  }
+
+  own(pane) {
+    this.pane = pane;
+    const labels = terminals().find((t) => t.address === this.terminal)?.labels ?? {};
+    if (labels[CHAT_LABEL] !== pane) hc(["label", this.terminal, `${CHAT_LABEL}=${pane}`]).catch(() => {});
+  }
+
+  // Else the chat, maybe hidden, would hold the pair's place alone.
+  followTerminal() {
+    if (!this.pane || this.closing) return;
+    if (panes().some((p) => p.terminal === this.terminal)) this.terminalShown = true;
+    else if (this.terminalShown) {
+      this.closing = true;
+      run("pane.close", { pane: this.pane });
+    }
+  }
+
+  // herdr has removed a closed chat's pane first; on quit it is still there.
+  async close() {
+    if (this.overlay || !this.pane || panes().some((p) => p.pane === this.pane)) return;
+    const labels = terminals().find((t) => t.address === this.terminal)?.labels ?? {};
+    if (labels[CHAT_LABEL] === this.pane) hc(["label", this.terminal, `${CHAT_LABEL}=`]).catch(() => {});
+    try {
+      await editLayout((doc) => releaseIn(doc, this.terminal), () => {});
+    } catch {
+      // The terminal stays hidden; nothing in a closing copy can say so.
+    }
   }
 
   poll(address, cx) {
@@ -991,6 +1263,7 @@ export default class Campfire extends View {
   }
 
   render() {
+    if (this.overlay) return div();
     const t = theme();
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
@@ -1000,6 +1273,7 @@ export default class Campfire extends View {
       .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped), t)))
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
+      .when(Boolean(this.pairProblem), (el) => el.child(this.line("campfire-pair", this.pairProblem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)));
   }
 }

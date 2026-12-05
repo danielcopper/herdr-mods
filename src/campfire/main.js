@@ -1,11 +1,16 @@
 import { View, div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, focused, home, props, readTextFile, terminals, theme } from "herdr";
+import { appHome, checking, closeOverlay, focused, hc, home, notify, panes, props, readTextFile, run, terminals, theme } from "herdr";
 import { askHelper, helperAddress } from "./conversation.js";
+import { editLayout } from "./layout.js";
+import { CHAT_LABEL, isChatOf, pairIn, placeOf, releaseIn } from "./pair.js";
+import { SWAP_NOTICES, swapPair } from "./swap.js";
 import { WORKING_HEIGHT, drawRow, drawWorking, hasText, shownText } from "./rows.js";
 import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
+import { firstLine } from "../../lib/text.js";
+export * from "./swap.js";
 
 export const COLUMN = 760;
 export const LIST_PADDING = 24;
@@ -17,6 +22,7 @@ export const ESTIMATED_HEIGHT = 44;
 export const WATCH_MS = 1000;
 export const FETCH_TIMEOUT_MS = 15000;
 export const LIVE_MS = 50;
+export const PAIR_WAIT_MS = 100;
 export const WORKING_ID = "campfire-working";
 // herdr's scroll_to_bottom brings the last item's top on screen: a last row taller than the list would show its start.
 export const END_ID = "campfire-end";
@@ -32,6 +38,7 @@ export const NOTICES = {
   failed: (reason) => `Das Gespräch ist nicht erreichbar: ${reason}`,
   dropped: (n) => (n === 1 ? "1 Zeile des Gesprächs war nicht lesbar und fehlt." : `${n} Zeilen des Gesprächs waren nicht lesbar und fehlen.`),
   noLive: "Live-Updates fehlen: campfire-claude meldet sich nicht. Das Gespräch zeigt den gespeicherten Stand.",
+  unpaired: (reason) => `Chat und Terminal ließen sich nicht verbinden: ${reason}`,
 };
 
 const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
@@ -49,9 +56,20 @@ function utf8Bytes(text) {
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
 
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const freshId = () => `s${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+
 export default class Campfire extends View {
   init(_props, cx) {
-    this.terminal = props()?.terminal ?? focused()?.terminal ?? null;
+    const given = props() ?? {};
+    if (given.overlay) return this.swapOnce(given, cx);
+    this.terminal = given.terminal ?? null;
+    this.pane = null;
+    this.pairing = "wanted";
+    this.pairProblem = "";
+    this.terminalShown = false;
+    this.closing = false;
+    this.settingsRead = new Promise((resolve) => (this.settingsReadNow = resolve));
     this.address = null;
     this.status = this.terminal ? "noHelper" : "noTerminal";
     this.reason = "";
@@ -82,10 +100,26 @@ export default class Campfire extends View {
     this.watch(cx);
   }
 
+  // The pane header's switch opens this mod as an overlay.
+  swapOnce(given, cx) {
+    this.overlay = given.overlay;
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      try {
+        await swapPair(given.terminal ?? null, focused(), () => cx.sleep(PAIR_WAIT_MS));
+      } catch (e) {
+        notify({ title: SWAP_NOTICES.title, body: SWAP_NOTICES.failed(firstLine(e.message)), level: "error" });
+      }
+      closeOverlay(this.overlay);
+    });
+  }
+
   watch(cx) {
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;
+    this.keepPaired(cx);
+    this.followTerminal();
     const address = helperAddress(terminals(), this.terminal);
     if (address === this.address) return this.poll(address, cx);
     this.address = address;
@@ -101,12 +135,65 @@ export default class Campfire extends View {
       const read = await readSettingsFile(readTextFile, path);
       this.readingSettings = false;
       const { chosen, problem } = chatSettings(read, shownPath(path, home()));
-      if (chosen.thinking === this.chosen.thinking && problem === this.settingsProblem) return;
+      this.settingsReadNow();
+      if (JSON.stringify(chosen) === JSON.stringify(this.chosen) && problem === this.settingsProblem) return;
       this.chosen = chosen;
       this.settingsProblem = problem;
       this.takeRows();
       cx.notify();
     });
+  }
+
+  keepPaired(cx) {
+    if (this.pairing !== "wanted" || this.terminal.includes("/") || checking()) return;
+    this.pairing = "running";
+    cx.spawn(async (cx) => {
+      await this.settingsRead;
+      const view = props()?.start ?? this.chosen.start;
+      let pane = null;
+      try {
+        const done = await editLayout((doc) => {
+          const shown = pairIn(doc, this.terminal, view, freshId());
+          pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
+          return shown;
+        }, () => cx.sleep(PAIR_WAIT_MS));
+        this.pairing = done.waiting ? "wanted" : "done";
+        this.pairProblem = "";
+      } catch (e) {
+        this.pairing = "failed";
+        this.pairProblem = NOTICES.unpaired(firstLine(e.message));
+      }
+      if (pane) this.own(pane);
+      cx.notify();
+    });
+  }
+
+  own(pane) {
+    this.pane = pane;
+    const labels = terminals().find((t) => t.address === this.terminal)?.labels ?? {};
+    if (labels[CHAT_LABEL] !== pane) hc(["label", this.terminal, `${CHAT_LABEL}=${pane}`]).catch(() => {});
+  }
+
+  // Else the chat, maybe hidden, would hold the pair's place alone.
+  followTerminal() {
+    if (!this.pane || this.closing) return;
+    if (panes().some((p) => p.terminal === this.terminal)) this.terminalShown = true;
+    else if (this.terminalShown) {
+      this.closing = true;
+      run("pane.close", { pane: this.pane });
+    }
+  }
+
+  // herdr has removed a closed chat's pane first; on quit it is still there.
+  async close() {
+    if (this.overlay || !this.pane || panes().some((p) => p.pane === this.pane)) return;
+    const labels = terminals().find((t) => t.address === this.terminal)?.labels ?? {};
+    if (labels[CHAT_LABEL] === this.pane) hc(["label", this.terminal, `${CHAT_LABEL}=`]).catch(() => {});
+    try {
+      await editLayout((doc) => releaseIn(doc, this.terminal), () => {});
+    } catch {
+      // The terminal stays hidden; nothing in a closing copy can say so.
+    }
   }
 
   poll(address, cx) {
@@ -358,6 +445,7 @@ export default class Campfire extends View {
   }
 
   render() {
+    if (this.overlay) return div();
     const t = theme();
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
@@ -367,6 +455,7 @@ export default class Campfire extends View {
       .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped), t)))
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
+      .when(Boolean(this.pairProblem), (el) => el.child(this.line("campfire-pair", this.pairProblem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)));
   }
 }
