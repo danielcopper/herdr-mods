@@ -1,4 +1,4 @@
-import { onThisMachine } from "./terminals.js";
+import { onThisMachine } from "../../lib/machine.js";
 
 export const MOD = "campfire";
 export const CHAT_LABEL = "campfire.chat";

@@ -3,6 +3,7 @@
 // each card looks itself up in.
 
 import { isObject, itemKey, jsonOrNull } from "./shared.js";
+import { onThisMachine } from "../../lib/machine.js";
 import { firstLine } from "../../lib/text.js";
 
 export const AGENT_STATUS = { working: "arbeitet", blocked: "wartet auf dich", done: "fertig", idle: "bereit" };
@@ -325,17 +326,16 @@ export function sessionIndex({ spaces = [], panes = [], terminals = [], claude =
     for (const n of branchNumbers(worktree)) add(index.byNumber, n, { sure: true, why: `Worktree ${worktree}`, place, folder: p.cwd });
     named(p.title, { sure: false, why: `Terminal-Titel „${p.title}“`, place }, p.cwd);
   }
-  const local = (terminal) => !String(terminal).includes("/");
   const paneOfPid = new Map();
   for (const t of terminals) {
     const pane = paneOfTerminal.get(t.address);
-    if (!pane || !local(t.address)) continue;
+    if (!pane || !onThisMachine(t.address)) continue;
     for (const pid of [t.pid, t.foreground?.pid]) if (Number.isInteger(pid)) paneOfPid.set(pid, pane);
   }
   const sessions = claude?.sessions ?? [];
   const byProcess = new Map(sessions.map((c) => [c, c.chain.map((pid) => paneOfPid.get(pid)).find(Boolean) ?? null]));
   const claimed = new Set(byProcess.values());
-  const claudePanes = panes.filter((p) => paneOfTerminal.get(p.terminal) === p && local(p.terminal) && !claimed.has(p) && p.app === CLAUDE_APP);
+  const claudePanes = panes.filter((p) => paneOfTerminal.get(p.terminal) === p && onThisMachine(p.terminal) && !claimed.has(p) && p.app === CLAUDE_APP);
   for (const c of sessions) {
     const lost = sessions.filter((o) => o.cwd === c.cwd && !byProcess.get(o));
     const there = claudePanes.filter((p) => p.cwd === c.cwd);

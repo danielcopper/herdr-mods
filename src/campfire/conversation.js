@@ -1,4 +1,5 @@
-import { labelsOf, onThisMachine } from "./terminals.js";
+import { labelsOf } from "./terminals.js";
+import { onThisMachine } from "../../lib/machine.js";
 
 export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";

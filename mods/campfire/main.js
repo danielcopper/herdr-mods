@@ -6,11 +6,13 @@ import { appHome, checking, closeOverlay, exec, focused, hc, home, notify, panes
 
 // ==== src/campfire/terminals.js ====
 
+export const labelsOf = (list, terminal) => list.find((t) => t.address === terminal)?.labels ?? {};
+
+// ==== lib/machine.js ====
+
 // An id of another machine carries that machine's name before a "/".
 
 export const onThisMachine = (id) => !String(id).includes("/");
-
-export const labelsOf = (list, terminal) => list.find((t) => t.address === terminal)?.labels ?? {};
 
 // ==== src/campfire/conversation.js ====
 
