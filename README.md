@@ -783,9 +783,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
 
 2. Copy the `campfire/` folder of a release's archive, or a checkout's `mods/campfire/`, to
    `~/.config/herdr-app/mods/campfire/`.
-3. Start `claude` in a herdr terminal, then, with that terminal focused, open the chat beside it:
-   `herdr-app do pane.split --direction right --mod campfire`. The chat keeps that terminal while it stays open; a
-   `terminal` in its props (`{ "terminal": "t7" }`) names another.
+3. Start `claude` in a herdr terminal, then, with that terminal focused, open the chat beside it: "Chat öffnen" in
+   herdr's command palette, or `herdr-app do pane.split --direction right --mod campfire`. The chat keeps that terminal
+   while it stays open; a `terminal` in its props (`{ "terminal": "t7" }`) names another.
 4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows
    ([RECIPE.md](mods/campfire/RECIPE.md), "Settings").
 

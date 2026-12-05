@@ -18,7 +18,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
   across the column, selectable.
 - A thinking as a dim line, "Denkt …" with its text below while it lasts, then "▸ Gedacht · 9 s": folded to that line by
   default or open ("▾") as the settings file says, or never shown with "hidden"; a click opens a folded one and folds an
-  open one.
+  open one. Claude Code sends a thinking's text only where its settings set `showThinkingSummaries` to `true`; a
+  thinking without text shows "Denkt …" alone while it lasts, then "Gedacht · 9 s" with no arrow, which a click does not
+  open.
 - While the session is busy, the working line below the newest row: campfire's fire (`fire.gif`, drawn by
   `scripts/campfire-fire.mjs`) and "Arbeitet", in the theme's working color.
 - An answer's text grows as it is written and ends as the row the saved conversation holds, at the same height. The list
@@ -44,11 +46,14 @@ campfire is in beta: what it shows and how it behaves may still change between r
 
 `thinking`: `"shown"` (stays open), `"folds"` (folds to one line with its duration once it ends) or `"hidden"` (never
 shown). Thinking shows only from the moment the helper process started: none from before, after `/clear` or `/resume`.
+Its text needs Claude Code's setting `showThinkingSummaries`.
 
 ## How it behaves
 
 - The chat belongs to the terminal its props name (`{ "terminal": "t7" }`); without one, to the terminal that has the
-  keyboard when the chat first draws, for as long as the pane stays open.
+  keyboard when the chat first draws, or where its own pane has the keyboard then, as after `pane.split`, to the
+  terminal of the pane before it in its tab; for as long as the pane stays open. "Chat öffnen" in herdr's command
+  palette opens it so, to the right of the focused pane.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
@@ -59,15 +64,17 @@ shown). Thinking shows only from the moment the helper process started: none fro
   `/clear`, `/resume`, a branch or a restart inside the process, and ends it with the session; where it cannot start
   one, or one ends with an error, the session's terminal shows a line saying why. campfire-claude reports the text and
   thinking of each turn, and the session's state, to the helper process as they come; where its reports stop reaching
-  the helper process, the session's terminal shows one line saying so. The chat reads no session files of its own.
+  the helper process, the session's terminal shows one line saying so, and campfire-claude sends the session's state
+  again every 5 seconds until one gets through. The chat reads no session files of its own.
 
 ## Built from
 
 - `mods/campfire/`: `main.js` (built from the repository's `src/campfire/` by its `build.mjs`), `mod.json`
-  (`{ "place": "none", "title": "Chat" }`) and `fire.gif`.
+  (`"place": "none"`, `"title": "Chat"` and the palette entry "Chat öffnen", `pane.split` with
+  `{ "direction": "right", "mod": "campfire" }`) and `fire.gif`.
 - The default export is a `View` drawn with gpui-kit and gpui-base elements: a `v_virtual_list` whose row heights are
   measured off screen, `TextView.markdown` for the answers, `image` for the fire. `herdr` functions: `terminals`,
-  `focused`, `props`, `settings` (the zoom), `theme`, `appHome`, `home` and `readTextFile` (the settings file).
+  `focused`, `panes`, `props`, `settings` (the zoom), `theme`, `appHome`, `home` and `readTextFile` (the settings file).
 - Programs: none. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
 
 ## Watch out
@@ -82,5 +89,7 @@ shown). Thinking shows only from the moment the helper process started: none fro
 
 - Opened beside a terminal running Claude Code with campfire-claude, the chat shows the session's conversation as
   bubbles and Markdown, opened at its newest row.
+- "Chat öffnen" in herdr's command palette opens the chat beside the focused terminal, also for a session that already
+  runs.
 - An answer's text streams smoothly into the chat from a real session, with the fire below it while the session works.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

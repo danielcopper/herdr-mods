@@ -58,12 +58,13 @@ lasso runs inside the herdr app as a mod, with the rights herdr gives a mod, and
 campfire runs inside the herdr app as a mod; campfire-claude runs inside Claude Code as a plugin. Neither holds
 credentials.
 
-- **campfire** reads herdr's terminal labels and asks, with herdr's `fetch`, the helper process the label `campfire` on
-  its terminal names: it takes the label only in the form `http://127.0.0.1:<port>#<token>`, asks only
-  `http://127.0.0.1:<port>/conversation` (with `?version=<n>`), and sends the token in the request header
-  `x-campfire-token`; a terminal of another machine it leaves alone. It runs no programs, reads only its own settings
-  file (`campfire/settings.json` in herdr's configuration folder), writes no files and keeps nothing. An answer is drawn
-  by herdr's TextView without its images, which are never loaded, as lasso draws a description.
+- **campfire** reads herdr's terminal labels and, as it opens, herdr's panes (to find the terminal of the pane it was
+  opened beside), and asks, with herdr's `fetch`, the helper process the label `campfire` on its terminal names: it
+  takes the label only in the form `http://127.0.0.1:<port>#<token>`, asks only `http://127.0.0.1:<port>/conversation`
+  (with `?version=<n>`), and sends the token in the request header `x-campfire-token`; a terminal of another machine it
+  leaves alone. It runs no programs, reads only its own settings file (`campfire/settings.json` in herdr's configuration
+  folder), writes no files and keeps nothing. An answer is drawn by herdr's TextView without its images, which are never
+  loaded, as lasso draws a description.
 - **campfire-claude** starts, with each interactive Claude Code session in a herdr terminal, its helper process
   (`node`), with the session's environment, and a new one, the old one stopped, for the new conversation after `/clear`,
   `/resume`, a branch or a restart inside the process, never after a compaction; the session's end (`/exit` too) stops
@@ -71,7 +72,8 @@ credentials.
   names its address on its standard output, campfire-claude reports to it what the session writes as it comes (the text
   and thinking of the main conversation's answers, where a tool call starts and a model response stops, and where a turn
   begins and ends, and the session's state, never a tool's input or output, nor anything of a sub-agent), with
-  `POST http://127.0.0.1:<port>/live` and the token in `x-campfire-token`: the one network host it declares.
+  `POST http://127.0.0.1:<port>/live` and the token in `x-campfire-token`: the one network host it declares. While its
+  reports fail, it sends the session's state again every 5 seconds, one request at a time, until one gets through.
 - **The helper process** reads the session's transcript (the file Claude Code names for the session, under
   `~/.claude/projects/`, or `CLAUDE_CONFIG_DIR`'s `projects/` where that is set) again once its size or time changes,
   and serves only the text of the messages typed at the prompt (a slash command as its name and arguments, a shell
