@@ -50,6 +50,7 @@ function parseConversation(text, asked) {
     live: {
       connected: live?.connected === true,
       state: STATES.has(live?.state) ? live.state : "idle",
+      answering: live?.answering === true,
       rows: liveRows.rows,
       dropped: liveRows.dropped,
       messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],

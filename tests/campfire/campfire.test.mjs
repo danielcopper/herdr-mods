@@ -1782,6 +1782,19 @@ test('"Stopp" stands beside the field also while the session waits on the person
   assert.deepEqual(posted(host), [["/stop", {}]]);
 });
 
+test('while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field: "Stopp" has no answer to end; nor while campfire-claude is not connected', async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view } = live;
+  const waiting = (served, more = {}) => ({ ...served, live: { ...served.live, state: "waiting", ...more } });
+  await polled(live, waiting(SENT_MESSAGES.served.stopped), false);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  assert.ok(byId(view.render(), "campfire-send"));
+  await polled(live, waiting(LIVE_ANSWER.served.thinking), false);
+  assert.ok(byId(view.render(), "campfire-stop"));
+  await polled(live, waiting(LIVE_ANSWER.served.thinking, { connected: false }), false);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+});
+
 test("the up arrow in the empty field brings back the person's last message, again the one before, and down the later ones and the empty field; commands are left out, and an edited message moves the cursor again", async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.sentSaved);
   const recall = `${chat.FIELD_CONTEXT} ${chat.RECALL_CONTEXT}`;

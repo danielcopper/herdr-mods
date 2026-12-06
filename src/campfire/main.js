@@ -43,7 +43,7 @@ export const NOTICES = {
   ...PAIR_NOTICES,
 };
 
-const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [], unstopped: "" };
+const NO_LIVE = { connected: false, state: "idle", answering: false, rows: [], dropped: 0, messages: [], unstopped: "" };
 const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {

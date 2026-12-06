@@ -499,9 +499,18 @@ test("a report the helper process refuses or that does not reach it goes to the 
   expect(failed[0]).toBe('campfire-claude: report to the helper process failed: HTTP 413')
   expect(failed[1]?.endsWith('connection refused')).toBe(true)
   expect(posted.map((p) => p.seq)).toEqual(posted.map((_, i) => i + 1))
-  expect(posted[2]?.events[0]).toEqual({ type: 'hello', state: 'busy' })
-  expect(posted[3]?.events[0]).toEqual({ type: 'hello', state: 'busy' })
+  expect(posted[2]?.events[0]).toEqual({ type: 'hello', state: 'busy', turn: LIVE_ANSWER.turn })
+  expect(posted[3]?.events[0]).toEqual({ type: 'hello', state: 'busy', turn: LIVE_ANSWER.turn })
   expect(posted.slice(4).flatMap((p) => p.events).some((e) => e.type === 'hello')).toBe(false)
+})
+
+test("the mod's hello names the conversation's running answer, so the helper process can tell a stop has one to end; a sub-agent's turn is none", async ($, on) => {
+  const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { child: serving(SAVED_CONVERSATION.address), time: { now: 0 }, status: { now: 'waiting' } })
+  await $.turn.start({ text: 'Und für Minuten?', turnId: LIVE_ANSWER.turn })
+  await $.turn.start({ text: 'Ein Sub-Agent.', turnId: 'turn-agent', agentId: 'agent-1' })
+  await $.session.start(start)
+  await engine.settle()
+  expect(engine.posted.map((p) => p.events)).toEqual([[{ type: 'hello', state: 'waiting', turn: LIVE_ANSWER.turn }]])
 })
 
 test('a later outage, after the helper process took a report again, gets a line of its own in the terminal', async ($, on) => {

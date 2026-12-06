@@ -224,7 +224,7 @@ export class Field {
   update(live, cx, capabilities = this.capabilities) {
     this.capabilities = capabilities;
     this.unstopped = live.unstopped;
-    this.answering = live.connected && (live.state === "busy" || live.state === "waiting");
+    this.answering = live.connected && live.answering;
     const messages = live.messages;
     this.served = messages;
     const ids = new Set(messages.map((m) => m.id));

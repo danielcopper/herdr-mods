@@ -25,7 +25,7 @@
 // holds a message of that it cannot send again or take out.
 //
 // GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
-// [{ id, kind, text, command? }], live: { connected, state, rows } }.
+// [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
 // capabilities: the verbs and lanes the Claude Code mod carries out. rows:
 // kind "user" for a message the person typed or a command they ran (that one
 // with command: true), "answer" for an answer's text, "output" for what a
@@ -36,9 +36,11 @@
 // next one began. version changes with rows; asked with ?version=<n> while
 // it is still n, the answer leaves rows out. live:
 // whether the mod is connected (from its hello until a report goes
-// missing or fails), the session's state (busy, waiting or idle),
-// and the rows of the turn under way that the transcript does not hold yet:
-// a thinking (without ms while it lasts), an answer's text so far, and a
+// missing or fails), the session's state (busy, waiting or idle), whether an
+// answer runs (a turn of the conversation, not a sub-agent's, that the mod
+// reported started, or its hello named, and has not reported ended), and the
+// rows of the turn under way that the transcript does not hold yet: a
+// thinking (without ms while it lasts), an answer's text so far, and a
 // message the chat sent that the mod is sending or has sent; and, where
 // there are any, messages: [{ id, text, state }], each a message the mod
 // holds until the session is idle ("queued"), could not send ("failed",
@@ -378,6 +380,7 @@ class Live {
   claimed = new Set();
   order = 0;
   unstopped = null;
+  runningTurn = null;
 
   numbered(seq) {
     if (!Number.isInteger(seq)) return;
@@ -391,6 +394,7 @@ class Live {
   broken() {
     this.connected = false;
     this.turn = null;
+    this.runningTurn = null;
     this.skipping = true;
   }
 
@@ -486,7 +490,7 @@ class Live {
 
   take(e, rows) {
     if (e?.type === "hello" || e?.type === "state") {
-      if (e.type === "hello") this.connected = true;
+      if (e.type === "hello") Object.assign(this, { connected: true, runningTurn: isText(e.turn) ? e.turn : null });
       if (STATES.has(e.state)) this.status = e.state;
       if (this.status === "idle") this.unstopped = null;
       if (e.type === "hello") this.held(Array.isArray(e.queued) ? e.queued : [], rows);
@@ -498,7 +502,9 @@ class Live {
       if (this.status !== "idle") this.unstopped = isText(e.reason) ? e.reason : "";
       return;
     }
+    if (e?.type === "turn" && isText(e.turn)) this.runningTurn = e.turn;
     if (e?.type === "end") {
+      if (e.turn === this.runningTurn) this.runningTurn = null;
       this.unstopped = null;
       for (const message of this.messages.values()) if (message.state === "sent") this.messages.delete(message.id);
     }
@@ -556,7 +562,7 @@ class Live {
     const rows = [...blocks, ...sent].sort((a, b) => a.order - b.order).map((r) => r.row);
     const messages = all.filter((m) => SHOWN_MESSAGES.has(m.state))
       .map(({ id, text, state, reason }) => (state === "failed" ? { id, text, state, reason } : { id, text, state }));
-    return { connected: this.connected, state: this.status, rows, ...(messages.length ? { messages } : {}), ...(this.unstopped === null ? {} : { unstopped: this.unstopped }) };
+    return { connected: this.connected, state: this.status, answering: this.runningTurn !== null, rows, ...(messages.length ? { messages } : {}), ...(this.unstopped === null ? {} : { unstopped: this.unstopped }) };
   }
 }
 

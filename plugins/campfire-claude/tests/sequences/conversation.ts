@@ -174,7 +174,7 @@ export const SAVED_CONVERSATION = {
       { id: "b1", kind: "user", text: "! npm test -- --grep parseDuration", command: true },
       { id: "b2", kind: "output", text: ["```", "✔ parseDuration(\"2h\")", "✔ parseDuration(\"90m\")", "", "2 passing", WARNED, "```"].join("\n") },
     ],
-    live: { connected: false, state: "idle", rows: [] },
+    live: { connected: false, state: "idle", answering: false, rows: [] },
   },
 };
 
@@ -248,7 +248,7 @@ export const LIVE_ANSWER = {
       version: 1,
       capabilities: CAPABILITIES,
       rows: askedRows,
-      live: { connected: true, state: "busy", rows: [{ id: "thinking-1", kind: "thinking", text: LOOKED }] },
+      live: { connected: true, state: "busy", answering: true, rows: [{ id: "thinking-1", kind: "thinking", text: LOOKED }] },
     },
     writing: {
       version: 1,
@@ -257,6 +257,7 @@ export const LIVE_ANSWER = {
       live: {
         connected: true,
         state: "busy",
+        answering: true,
         rows: [
           { id: "thinking-1", kind: "thinking", text: LOOKED, ms: 3000 },
           { id: "thinking-2", kind: "thinking", text: MISSING, ms: 9000 },
@@ -273,7 +274,7 @@ export const LIVE_ANSWER = {
         { id: "thinking-2", kind: "thinking", text: MISSING, ms: 9000 },
         { id: "a9", kind: "answer", text: ANSWER },
       ],
-      live: { connected: true, state: "idle", rows: [] },
+      live: { connected: true, state: "idle", answering: false, rows: [] },
     },
   },
 };
@@ -344,12 +345,12 @@ export const SENT_MESSAGES = {
     sent: [...asked, steered, stopped, submitted],
   },
   served: {
-    sending: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
-    queued: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", rows: thinkingNow, messages: [{ id: WAITING_ID, text: WAITING, state: "queued" }] } },
-    steered: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
-    steeredSaved: { version: 2, capabilities: CAPABILITIES, rows: steeredRows, live: { connected: true, state: "busy", rows: thinkingNow } },
-    stopped: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", rows: [] } },
-    sent: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", rows: [{ id: SENT_ID, kind: "user", text: SENT }] } },
-    sentSaved: { version: 4, capabilities: CAPABILITIES, rows: [...stoppedRows, { id: "u4", kind: "user", text: SENT }], live: { connected: true, state: "idle", rows: [] } },
+    sending: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", answering: true, rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
+    queued: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", answering: true, rows: thinkingNow, messages: [{ id: WAITING_ID, text: WAITING, state: "queued" }] } },
+    steered: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", answering: true, rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
+    steeredSaved: { version: 2, capabilities: CAPABILITIES, rows: steeredRows, live: { connected: true, state: "busy", answering: true, rows: thinkingNow } },
+    stopped: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", answering: false, rows: [] } },
+    sent: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", answering: false, rows: [{ id: SENT_ID, kind: "user", text: SENT }] } },
+    sentSaved: { version: 4, capabilities: CAPABILITIES, rows: [...stoppedRows, { id: "u4", kind: "user", text: SENT }], live: { connected: true, state: "idle", answering: false, rows: [] } },
   },
 };

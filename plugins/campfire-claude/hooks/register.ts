@@ -70,6 +70,7 @@ const listed = (messages: ChatMessage[]): ChatMessage[] => messages.map(({ id, t
 const helloOf = (state: string): Report => ({
   type: 'hello',
   state,
+  ...(mainTurn ? { turn: mainTurn } : {}),
   ...(queued.length ? { queued: listed(queued) } : {}),
   ...(returned.length ? { returned: listed(returned) } : {}),
 })

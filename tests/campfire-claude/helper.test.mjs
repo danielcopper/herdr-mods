@@ -226,7 +226,7 @@ test("the helper process takes a report only with its token, and only as JSON of
   assert.deepEqual(get(address, { path: "/live", body: '{"events":{}}' }), { status: 400, body: { error: "no events in the report" } });
   assert.deepEqual(get(address).body.live, SAVED_CONVERSATION.conversation.live);
   assert.deepEqual(get(address, { path: "/live", body: hello }), { status: 200, body: {} });
-  assert.deepEqual(get(address).body.live, { connected: true, state: "busy", rows: [] });
+  assert.deepEqual(get(address).body.live, { connected: true, state: "busy", answering: false, rows: [] });
 });
 
 test("where a report goes missing, the turn under way leaves the live rows and the rest of it stays out, and the chat hears the mod is not connected until its next hello; the next turn shows live again", async () => {
@@ -235,10 +235,10 @@ test("where a report goes missing, the turn under way leaves the live rows and t
   const address = await addressOf(helper);
   report(address, reported.slice(0, points.thinking));
   report(address, reported.slice(points.thinking, points.thinking + 2), { seq: 3 });
-  assert.deepEqual(get(address).body.live, { connected: false, state: "busy", rows: [] });
+  assert.deepEqual(get(address).body.live, { connected: false, state: "busy", answering: false, rows: [] });
   report(address, [{ type: "hello", state: "busy" }, ...reported.slice(points.thinking + 2, -1)]);
   const after = get(address).body;
-  assert.deepEqual(after.live, { connected: true, state: "busy", rows: [] });
+  assert.deepEqual(after.live, { connected: true, state: "busy", answering: false, rows: [] });
   assert.deepEqual(after.rows, SAVED_CONVERSATION.conversation.rows.concat({ id: "u3", kind: "user", text: "Und für Minuten?" }));
   report(address, [{ type: "turn", turn: "t2", at: 20000 }, { type: "thinking", turn: "t2", step: 0, index: 0, text: "Weiter.", at: 20100 }]);
   assert.deepEqual(get(address).body.live.rows, [{ id: "thinking-2", kind: "thinking", text: "Weiter." }]);
@@ -255,10 +255,10 @@ test("a report the helper process cannot take to its end, as where it cannot rea
   assert.equal(report(address, reported.slice(points.thinking, points.thinking + 3)).status, 500);
   rmSync(transcript, { recursive: true });
   helper.write(session.asked);
-  assert.deepEqual(get(address).body.live, { connected: false, state: "busy", rows: [] });
+  assert.deepEqual(get(address).body.live, { connected: false, state: "busy", answering: false, rows: [] });
   report(address, [{ type: "hello", state: "busy" }, ...reported.slice(points.thinking + 3, -1)]);
   const after = get(address).body;
-  assert.deepEqual(after.live, { connected: true, state: "busy", rows: [] });
+  assert.deepEqual(after.live, { connected: true, state: "busy", answering: false, rows: [] });
   assert.deepEqual(after.rows, SAVED_CONVERSATION.conversation.rows.concat({ id: "u3", kind: "user", text: "Und für Minuten?" }));
 });
 
@@ -694,9 +694,9 @@ test("a message the mod could not send is served as failed with its reason, and 
   report(address, [{ type: "hello", state: "idle" }]);
   ask(address, { path: "/send", body: toQueue(waiting) });
   report(address, [{ type: "unsent", id: waiting.id, reason: "a hook refused it" }]);
-  assert.deepEqual(get(address).body.live, { connected: true, state: "idle", rows: [], messages: [{ ...waiting, state: "failed", reason: "a hook refused it" }] });
+  assert.deepEqual(get(address).body.live, { connected: true, state: "idle", answering: false, rows: [], messages: [{ ...waiting, state: "failed", reason: "a hook refused it" }] });
   assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 200, body: {} });
-  assert.deepEqual(get(address).body.live, { connected: true, state: "idle", rows: [{ id: waiting.id, kind: "user", text: waiting.text }] });
+  assert.deepEqual(get(address).body.live, { connected: true, state: "idle", answering: false, rows: [{ id: waiting.id, kind: "user", text: waiting.text }] });
 });
 
 test("a message the mod has sent leaves the live rows when a turn ends, where the session file holds no row of its text", async () => {
@@ -716,7 +716,7 @@ test("messages the mod holds when the helper process starts come with its hello,
   const helper = startHelper();
   const address = await addressOf(helper);
   report(address, [{ type: "hello", state: "busy", queued: [waiting] }]);
-  assert.deepEqual(get(address).body.live, { connected: true, state: "busy", rows: [], messages: [{ ...waiting, state: "queued" }] });
+  assert.deepEqual(get(address).body.live, { connected: true, state: "busy", answering: false, rows: [], messages: [{ ...waiting, state: "queued" }] });
   assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 200, body: {} });
 });
 
@@ -776,9 +776,29 @@ test("the mod's hello names the messages it holds: one the helper process served
   assert.deepEqual(get(address).body.live, {
     connected: true,
     state: "busy",
+    answering: false,
     rows: [{ id: sent.id, kind: "user", text: sent.text }],
     messages: [{ ...waiting, state: "queued" }, { ...gone, state: "failed", reason: "campfire-claude hält sie nicht mehr" }],
   });
+});
+
+test("the helper process serves whether an answer runs, waiting on the person too: from the start of a turn the mod reports, or the turn its hello names, until that turn's end; after a report went missing, not until a hello names one", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  const answering = () => get(address).body.live.answering;
+  report(address, [{ type: "hello", state: "idle" }]);
+  assert.equal(answering(), false);
+  report(address, [{ type: "state", state: "busy" }, { type: "turn", turn: "t1", at: 0 }, { type: "state", state: "waiting" }]);
+  assert.equal(answering(), true);
+  report(address, [{ type: "end", turn: "t0", at: 500 }]);
+  assert.equal(answering(), true, "another turn's end");
+  report(address, [{ type: "end", turn: "t1", at: 1000 }, { type: "state", state: "waiting" }]);
+  assert.equal(answering(), false, "waiting with no answer running");
+  report(address, [{ type: "turn", turn: "t2", at: 2000 }]);
+  report(address, [{ type: "state", state: "busy" }], { seq: 9 });
+  assert.equal(answering(), false);
+  report(address, [{ type: "hello", state: "busy", turn: "t2" }]);
+  assert.equal(answering(), true);
 });
 
 test("a stop the mod could not carry out is served with its reason until the next stop is asked for or a turn ends", async () => {

@@ -65,6 +65,7 @@ function parseConversation(text, asked) {
     live: {
       connected: live?.connected === true,
       state: STATES.has(live?.state) ? live.state : "idle",
+      answering: live?.answering === true,
       rows: liveRows.rows,
       dropped: liveRows.dropped,
       messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],
@@ -396,7 +397,7 @@ export class Field {
   update(live, cx, capabilities = this.capabilities) {
     this.capabilities = capabilities;
     this.unstopped = live.unstopped;
-    this.answering = live.connected && (live.state === "busy" || live.state === "waiting");
+    this.answering = live.connected && live.answering;
     const messages = live.messages;
     this.served = messages;
     const ids = new Set(messages.map((m) => m.id));
@@ -1467,7 +1468,7 @@ export const NOTICES = {
   ...PAIR_NOTICES,
 };
 
-const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [], unstopped: "" };
+const NO_LIVE = { connected: false, state: "idle", answering: false, rows: [], dropped: 0, messages: [], unstopped: "" };
 const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {
