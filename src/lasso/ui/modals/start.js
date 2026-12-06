@@ -19,6 +19,7 @@ import {
 } from "../helpers.js";
 import { LIST_HINT, choiceBox, choiceHint, choiceKey, escapeList, listKey, listKeyboard, listShield } from "../choices.js";
 import { NOTE_TONES, toneColor } from "../tones.js";
+import { takeBackEnter } from "../../../../lib/enter.js";
 
 // How long watchSession waits before each check for a session it opened, in
 // ms (1, 3 and 6 s after the start).
@@ -503,17 +504,6 @@ function wireMessage(b, m, input) {
     }
     startModal.start(b, cx);
   });
-}
-
-// herdr's Enter leaves the active cursor after its own line break.
-function takeBackEnter(input, before) {
-  const text = input.value();
-  const at = input.selected_range().start - 1;
-  const end = before.length - (text.length - at - 1);
-  const single = end >= at && text === `${before.slice(0, at)}\n${before.slice(end)}`;
-  input.set_value(before);
-  input.set_selected_range(single ? { start: at, end } : { start: before.length, end: before.length });
-  return single;
 }
 
 const tabsNamed = (name) => new Set(spaces().flatMap((s) => s.tabs.filter((t) => t.name === name).map((t) => t.id)));

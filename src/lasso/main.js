@@ -290,6 +290,7 @@ export * from "../../lib/zoom.js";
 export * from "../../lib/settings.js";
 export * from "../../lib/text.js";
 export * from "../../lib/machine.js";
+export * from "../../lib/enter.js";
 export * from "./scroll.js";
 export * from "./sources/github.js";
 export * from "./sources/github-search.js";
