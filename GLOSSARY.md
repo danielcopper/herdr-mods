@@ -85,8 +85,8 @@ _Avoid_: input, prompt box
 
 **Lane** (steer, queue):\
 Where a message from the text field goes: `steer`, into the running answer after the tool calls under way, or a turn of
-its own while the session is idle; `queue`, held by campfire-claude until the session is idle. Named as opencode and pi
-name them (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`).\
+its own while the session is idle; `queue`, held by campfire-claude until the session is idle. Named as opencode names
+them, pi calling the queue lane follow-up (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`).\
 _Avoid_: now, later, follow-up
 
 **Queued message** ("Wartet"):\
@@ -96,7 +96,7 @@ conversation changes, it goes to neither conversation but back into the text fie
 _Avoid_: pending message, draft
 
 **Capabilities**:\
-The verbs (`send`, `stop`, `take back`, `discard`) and lanes a helper process names as the ones its agent's mod carries
+The verbs (`send`, `stop`, `take-back`, `discard`) and lanes a helper process names as the ones its agent's mod carries
 out; the chat offers only those.\
 _Avoid_: features, permissions
 

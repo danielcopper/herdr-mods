@@ -166,8 +166,8 @@ shows; a chat the swap opens shows the chat.
   holds, so the helper sends the saved rows only once they change. A label that is no helper's
   (`http://127.0.0.1:<port>#<token>`), or a terminal of another machine, counts as no helper process.
 - The helper process comes from the Claude Code mod `campfire-claude` (`plugins/campfire-claude/` in this repository),
-  which starts it with each interactive Claude Code session in a herdr terminal, again for the new conversation after
-  `/clear`, `/resume`, a branch or a restart inside the process, and ends it with the session; where it cannot start
+  which starts it with each interactive Claude Code session in a herdr terminal, again after `/clear`, `/resume`, a
+  branch (each a new conversation) or a restart inside the process, and ends it with the session; where it cannot start
   one, or one ends with an error, the session's terminal shows a line saying why. campfire-claude reports the text and
   thinking of each turn, and the session's state, to the helper process as they come; where its reports stop reaching
   the helper process, the session's terminal shows one line saying so, and campfire-claude sends the session's state
