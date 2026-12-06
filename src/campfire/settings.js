@@ -16,7 +16,7 @@ export function chatSettings(read, name) {
   for (const [key, allowed] of Object.entries(CHOICES)) {
     const value = settings[key] ?? CHAT_DEFAULTS[key];
     if (allowed.includes(value)) chosen[key] = value;
-    else problems.push(`„${key}“ in ${name} ist ${JSON.stringify(value)}, nicht ${orJoined(allowed.map((v) => `"${v}"`))}; es gilt "${CHAT_DEFAULTS[key]}"`);
+    else problems.push(`„${key}“ in ${name} ist ${JSON.stringify(value)}, nicht ${orJoined(allowed.map((v) => JSON.stringify(v)))}; es gilt "${CHAT_DEFAULTS[key]}"`);
   }
   return { chosen, problem: problems.join("; ") };
 }

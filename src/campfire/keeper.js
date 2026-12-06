@@ -59,7 +59,10 @@ export class PairKeeper {
     if (this.pairing || !onThisMachine(this.terminal) || checking()) return;
     const seen = panes().map((p) => p.pane).sort().join(" ");
     if (seen === this.panesSeen && !this.terminalDue) return;
-    if (this.skip > 0) return void this.skip--;
+    if (this.skip > 0) {
+      this.skip--;
+      return;
+    }
     this.pairing = true;
     cx.spawn(async (cx) => {
       const view = await this.startOf();

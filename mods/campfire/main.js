@@ -230,7 +230,7 @@ export const LAYOUT_DOC = "herdr-app";
 export const EDIT_TRIES = 20;
 const HELLO = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { generation: 1 } });
 // hc connect takes its requests on stdin, which exec does not give a program.
-const PIPED = 'printf "%s\\n%s\\n" "$1" "$2" | hc connect';
+const PIPED = String.raw`printf "%s\n%s\n" "$1" "$2" | hc connect`;
 
 function parsed(line) {
   try {
@@ -251,22 +251,21 @@ async function rpc(method, params) {
 
 const herdrTabs = () => spaces().flatMap((space) => space.tabs.map((tab) => tab.id));
 
-export async function editLayout(edit, wait, giveUp = () => false) {
-  for (let tried = 1; ; tried++) {
-    const { value, version } = await rpc("doc.get", { name: LAYOUT_DOC });
-    if (inStep(value, panes().map((pane) => pane.pane), herdrTabs())) {
-      const result = edit(value);
-      if (result === null) return { result };
-      try {
-        await rpc("doc.set", { name: LAYOUT_DOC, value, version });
-        return { result };
-      } catch (e) {
-        if (e.kind !== "conflict") throw e;
-      }
+export async function editLayout(edit, wait, giveUp = () => false, tried = 1) {
+  const { value, version } = await rpc("doc.get", { name: LAYOUT_DOC });
+  if (inStep(value, panes().map((pane) => pane.pane), herdrTabs())) {
+    const result = edit(value);
+    if (result === null) return { result };
+    try {
+      await rpc("doc.set", { name: LAYOUT_DOC, value, version });
+      return { result };
+    } catch (e) {
+      if (e.kind !== "conflict") throw e;
     }
-    if (tried >= EDIT_TRIES || giveUp()) return { waiting: true };
-    await wait();
   }
+  if (tried >= EDIT_TRIES || giveUp()) return { waiting: true };
+  await wait();
+  return editLayout(edit, wait, giveUp, tried + 1);
 }
 
 export async function editTidied(edit, { wait, giveUp, ownTerminal = null }) {
@@ -369,7 +368,10 @@ export class PairKeeper {
     if (this.pairing || !onThisMachine(this.terminal) || checking()) return;
     const seen = panes().map((p) => p.pane).sort().join(" ");
     if (seen === this.panesSeen && !this.terminalDue) return;
-    if (this.skip > 0) return void this.skip--;
+    if (this.skip > 0) {
+      this.skip--;
+      return;
+    }
     this.pairing = true;
     cx.spawn(async (cx) => {
       const view = await this.startOf();
@@ -997,7 +999,7 @@ export function chatSettings(read, name) {
   for (const [key, allowed] of Object.entries(CHOICES)) {
     const value = settings[key] ?? CHAT_DEFAULTS[key];
     if (allowed.includes(value)) chosen[key] = value;
-    else problems.push(`„${key}“ in ${name} ist ${JSON.stringify(value)}, nicht ${orJoined(allowed.map((v) => `"${v}"`))}; es gilt "${CHAT_DEFAULTS[key]}"`);
+    else problems.push(`„${key}“ in ${name} ist ${JSON.stringify(value)}, nicht ${orJoined(allowed.map((v) => JSON.stringify(v)))}; es gilt "${CHAT_DEFAULTS[key]}"`);
   }
   return { chosen, problem: problems.join("; ") };
 }
