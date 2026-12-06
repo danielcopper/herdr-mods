@@ -21,8 +21,9 @@
 // its text back into the text field or dropping it. The helper hands each
 // to the Claude Code mod as a line on stdout,
 // "campfire-helper: <send|stop|take-back|discard> <JSON>" (a take-back or
-// discard only of a queued message), and answers 409 { error } for an id it
-// holds a message of that it cannot send again or take out.
+// discard only of a queued message). It answers 409 { error } to a /send of
+// a message it holds that it cannot send again, and to a /take-back or
+// /discard of an id it holds no queued, failed or returned message of.
 //
 // GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
 // [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
@@ -652,7 +653,7 @@ function serve(transcript, token) {
   const takeOut = (verb) => async (body) => {
     const { id } = askedOf(body);
     const was = live.takeOut(id);
-    if (was === null) throw refused(409, `no queued or failed message ${id}`);
+    if (was === null) throw refused(409, `no queued, failed or returned message ${id}`);
     if (was === "queued") tell(verb, { id });
   };
 

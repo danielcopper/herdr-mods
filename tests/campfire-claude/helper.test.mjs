@@ -665,7 +665,7 @@ test("a failed message the chat takes back or discards leaves what the helper pr
   assert.deepEqual(ask(address, { path: "/discard", body: { id: sent.id } }), { status: 200, body: {} });
   assert.equal(get(address).body.live.messages, undefined);
   for (const path of ["/take-back", "/discard"]) {
-    assert.deepEqual(ask(address, { path, body: { id: waiting.id } }), { status: 409, body: { error: `no queued or failed message ${waiting.id}` } });
+    assert.deepEqual(ask(address, { path, body: { id: waiting.id } }), { status: 409, body: { error: `no queued, failed or returned message ${waiting.id}` } });
     assert.deepEqual(ask(address, { path, body: { id: "m 1" } }), { status: 400, body: { error: "no message id" } });
   }
   assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 200, body: {} });

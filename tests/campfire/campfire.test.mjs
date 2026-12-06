@@ -1942,9 +1942,9 @@ test('"Zurück ins Feld" takes a queued or failed message out of what campfire-c
   click(view, cx, `campfire-message-${other.id}-discard`);
   await settle();
   assert.deepEqual(posted(host).at(-1), ["/discard", { id: other.id }]);
-  await answerAt(host, "/discard", { status: 409, body: JSON.stringify({ error: "no queued or failed message m-other" }) });
+  await answerAt(host, "/discard", { status: 409, body: JSON.stringify({ error: "no queued, failed or returned message m-other" }) });
   assert.ok(byId(view.render(), `campfire-message-${other.id}`));
-  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: no queued or failed message m-other");
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: no queued, failed or returned message m-other");
   click(view, cx, `campfire-message-${other.id}-discard`);
   await settle();
   await answerAt(host, "/discard");
