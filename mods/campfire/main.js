@@ -214,7 +214,7 @@ export const FIELD_TEXT = {
   notConnected: "campfire-claude meldet sich nicht",
   notSentNow: (reason) => `Nicht jetzt gesendet: ${reason}`,
   notTakenOut: (reason) => `Nicht aus der Warteschlange genommen: ${reason}`,
-  went: "Die Nachricht war schon an Claude Code gegangen.",
+  went: "Schon an Claude Code gesendet.",
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
   rebound: REBOUND,
   notBound: (reason) => `Enter, Strg+X Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,

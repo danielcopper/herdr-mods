@@ -1975,7 +1975,7 @@ test('"Zurück ins Feld" for a waiting message the session took meanwhile puts n
   await settle();
   await answerAt(host, "/take-back", ok(JSON.stringify({ went: true })));
   assert.equal(host.field.value(), "Angefangen");
-  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Die Nachricht war schon an Claude Code gegangen.");
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Schon an Claude Code gesendet.");
   await polled(live, withId(SENT_MESSAGES.served.steered, WAITING_MESSAGE.id, id));
   assert.equal(byId(view.render(), `campfire-message-${id}`), null);
   assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
