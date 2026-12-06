@@ -57,7 +57,8 @@ type Engine = {
 
 // The engine beneath the mod: a session in `variables`' environment, in
 // the state `status.now` names (idle by default; each session.state the mod
-// passes on sets it), its transcript at `transcript.path`, `hookEnv`
+// passes on sets it; `info` runs after its info has read that state, before
+// it answers), its transcript at `transcript.path`, `hookEnv`
 // answering for the environment of a hook's process, spawns that go as
 // `child` says, and the requests the mod sends (`posted`, each answered as
 // `fetched` says), and the prompts it is given and the turns it is asked to
@@ -71,6 +72,7 @@ type Options = {
   fetched?: (url: string) => unknown
   time?: { now: number; fails?: boolean }
   status?: { now: string }
+  info?: () => unknown
   labels?: Record<string, string>
   runs?: (argv: readonly string[]) => Ran | undefined
   entered?: (text: string) => unknown
@@ -85,6 +87,7 @@ function session(
     fetched = () => ({ value: { status: 200, ok: true, headers: {}, text: '{}' } }),
     time,
     status = { now: 'idle' },
+    info,
     labels = {},
     runs = () => undefined,
     entered = (text) => ({ text }),
@@ -113,7 +116,10 @@ function session(
     settle = clock.settle
   }
   mock.env(on, variables)
-  on('session.info', () => ({ value: { transcriptPath: transcript.path, state: { status: status.now } } }) as never)
+  on('session.info', (() => {
+    const answer = { value: { transcriptPath: transcript.path, state: { status: status.now } } }
+    return info ? Promise.resolve(info()).then(() => answer) : answer
+  }) as never)
   on('http.fetch', (_$, e) => {
     const { seq, events } = JSON.parse(String(e.init?.body))
     posted.push({ url: e.url, headers: e.init?.headers, seq, events })
@@ -953,6 +959,25 @@ test("a message the chat sends after one went to the idle session waits in the m
   await $.session.state({ status: 'idle' })
   await engine.settle()
   expect(texts()).toEqual([sent.text, waiting.text])
+})
+
+test('a message the chat sends after one went to the idle session goes to the session at once when the session says it is idle while the mod reads its state', async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  const status = { now: 'idle' }
+  let racing = false
+  const engine = await chatting($, on, {
+    status,
+    entered: (text) => ((status.now = 'busy'), (racing = true), { text }),
+    info: async () => {
+      if (!racing) return
+      racing = false
+      await $.session.state({ status: 'idle' })
+    },
+  })
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text])
+  expect(aboutMessages(engine.posted)).toEqual([{ type: 'sent', id: sent.id }, { type: 'sent', id: waiting.id }])
 })
 
 test('a message the chat sends after one that started no turn, the session still idle, goes to the session at once', async ($, on) => {
