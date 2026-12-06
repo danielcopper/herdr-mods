@@ -939,7 +939,9 @@ test('a message goes to the session to wait until it is idle, or, sent now, into
 
 test("a message the chat sends after one went to the idle session waits in the mod until the session says it is idle again", async ($, on) => {
   const { waiting, sent } = SENT_MESSAGES
-  const engine = await chatting($, on)
+  const status = { now: 'idle' }
+  // The session's info says busy once the message's turn started, before its session.state comes.
+  const engine = await chatting($, on, { status, entered: (text) => ((status.now = 'busy'), { text }) })
   await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
   await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
   const texts = (): unknown[] => engine.submitted.map((e) => (e as { text: string }).text)
@@ -951,6 +953,31 @@ test("a message the chat sends after one went to the idle session waits in the m
   await $.session.state({ status: 'idle' })
   await engine.settle()
   expect(texts()).toEqual([sent.text, waiting.text])
+})
+
+test('a message the chat sends after one that started no turn, the session still idle, goes to the session at once', async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  const engine = await chatting($, on)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text])
+  expect(aboutMessages(engine.posted)).toEqual([{ type: 'sent', id: sent.id }, { type: 'sent', id: waiting.id }])
+})
+
+test('a message the chat sends after one whose whole turn ran before the session had taken it in goes to the session at once', async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  const engine = await chatting($, on, {
+    entered: async (text) => {
+      if (text === sent.text) {
+        await $.session.state({ status: 'busy' })
+        await $.session.state({ status: 'idle' })
+      }
+      return { text }
+    },
+  })
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text])
 })
 
 test('a stop from the chat that stops nothing is reported with its reason: where no answer of the conversation runs, and where the session refuses it', async ($, on) => {

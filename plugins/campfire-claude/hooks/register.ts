@@ -174,14 +174,17 @@ async function submit($: EngineInterface, message: Held, wait: boolean): Promise
   try {
     const entered = await $.prompt.submit(submitArgs(message, wait))
     if (entered.drop !== undefined) refused = entered.drop
+    // A message may start no turn (a command of the session's own), so no session.state need follow it.
+    else if (wait && states === seen) {
+      const after = await stateOf($)
+      if (states === seen) status = after
+    }
   } catch (e) {
     refused = messageOf(e)
   } finally {
     if (wait) submitting = false
   }
   if (refused === null) {
-    // Entered, its turn started or waits behind the running one: the session is busy until it says otherwise.
-    if (wait && states === seen) status = 'busy'
     report($, { type: 'sent', id: message.id })
   } else {
     $.ui.log(`campfire-claude: a message from the chat did not reach the session: ${refused}`, { to: 'debug' })
