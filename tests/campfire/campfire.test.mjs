@@ -1746,6 +1746,17 @@ test("Ctrl+Enter sends now: the running answer stops, then the queued messages a
   ]);
 });
 
+test("a stop for Ctrl+Enter the helper process refuses is named above the field, and the field's text still goes to the queue lane", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/stop", { status: 404, body: JSON.stringify({ error: "not found" }) });
+  await answerAt(host, "/send");
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/stop", undefined, undefined], ["/send", SENT_MESSAGE.text, "queue"]]);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Die Antwort hält nicht an: not found");
+});
+
 test("Ctrl+Enter while no answer runs sends the field's text at once and stops nothing", async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   host.field.type(SENT_MESSAGE.text, cx);

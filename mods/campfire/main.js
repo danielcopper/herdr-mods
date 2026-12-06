@@ -341,13 +341,11 @@ export class Field {
           texts.push(m.text);
         }
       }
-      if (stopping) {
-        const told = await this.chat.tell(VERBS.stop, {});
-        if (!told.ok) this.problem = FIELD_TEXT.notStopped(told.reason);
-      }
+      const stop = stopping ? await this.chat.tell(VERBS.stop, {}) : { ok: true };
       const together = joined([...texts, text]);
       if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
-      else this.chat.told(cx);
+      if (!stop.ok) this.problem = FIELD_TEXT.notStopped(stop.reason);
+      if (!together) this.chat.told(cx);
     });
   }
 
