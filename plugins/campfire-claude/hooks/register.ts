@@ -8,9 +8,11 @@ let servedTranscript: string | null = null
 // order, one report at a time, each numbered: what comes while one is under
 // way goes in the next, a block's consecutive pieces joined. After a report
 // that failed, the next starts with the session's state anew.
-type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string }
+type Held = { id: string; text: string }
+type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: Held[] }
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
+const COMMAND = /^campfire-helper: (send|now|stop) (\{.*\})$/
 const TOKEN_HEADER = 'x-campfire-token'
 const RETRY_MS = 5000
 const CHAT_MOD = 'campfire'
@@ -25,6 +27,11 @@ let failing = false
 let resync = false
 let retry: Timer | null = null
 let lastAt = 0
+// The chat's messages wait here, not in the session's own queue, so that one can still go into the running answer.
+let held: Held[] = []
+let submitting = false
+let status = 'idle'
+let mainTurn: string | null = null
 
 const sameBlock = (a: Report | undefined, b: Report): boolean =>
   a?.type === b.type && a.turn === b.turn && a.step === b.step && a.index === b.index
@@ -47,8 +54,10 @@ function send($: EngineInterface, again = false): void {
     .then(() => send($))
 }
 
+const helloOf = (state: string): Report => ({ type: 'hello', state, ...(held.length ? { queued: held.map(({ id, text }) => ({ id, text })) } : {}) })
+
 async function deliver($: EngineInterface, to: Helper): Promise<void> {
-  const hello: Report[] = resync ? [{ type: 'hello', state: await stateOf($) }] : []
+  const hello: Report[] = resync ? [helloOf(await stateOf($))] : []
   if (to !== reportTo) return
   const events = [...hello, ...pending]
   pending = []
@@ -111,7 +120,68 @@ async function connect($: EngineInterface, helper: Helper): Promise<void> {
   sent = 0
   failing = false
   resync = false
-  report($, { type: 'hello', state: await stateOf($) })
+  status = await stateOf($)
+  report($, helloOf(status))
+}
+
+function commanded($: EngineInterface, verb: string, json: string): void {
+  let asked: { id?: unknown; text?: unknown; now?: unknown }
+  try {
+    asked = JSON.parse(json) as typeof asked
+  } catch {
+    $.ui.log(`campfire-claude: the helper process asked for ${verb} with no JSON: ${json}`, { to: 'debug' })
+    return
+  }
+  if (verb === 'stop') return void stop($)
+  if (typeof asked.id !== 'string') return
+  if (verb === 'now') return sendNow($, asked.id)
+  if (typeof asked.text === 'string') take($, { id: asked.id, text: asked.text }, asked.now === true)
+}
+
+function take($: EngineInterface, message: Held, now: boolean): void {
+  if (now && status !== 'idle') return void submit($, message, false)
+  if (status === 'idle' && !submitting && !held.length) return void submit($, message, true)
+  held.push(message)
+  report($, { type: 'queued', id: message.id })
+}
+
+function sendNow($: EngineInterface, id: string): void {
+  const at = held.findIndex((m) => m.id === id)
+  if (at < 0) return
+  const [message] = held.splice(at, 1)
+  void submit($, message!, false)
+}
+
+function drain($: EngineInterface): void {
+  if (status === 'idle' && !submitting && held.length) void submit($, held.shift()!, true)
+}
+
+async function submit($: EngineInterface, message: Held, wait: boolean): Promise<void> {
+  if (wait) submitting = true
+  let refused: string | null = null
+  try {
+    const entered = await $.prompt.submit({ text: message.text, asUser: true, ...(wait ? {} : { wait: false }) })
+    if (entered.drop !== undefined) refused = entered.drop
+  } catch (e) {
+    refused = messageOf(e)
+  } finally {
+    if (wait) submitting = false
+  }
+  if (refused === null) report($, { type: 'sent', id: message.id })
+  else {
+    $.ui.log(`campfire-claude: a message from the chat did not reach the session: ${refused}`, { to: 'debug' })
+    report($, { type: 'unsent', id: message.id, reason: refused })
+  }
+  drain($)
+}
+
+async function stop($: EngineInterface): Promise<void> {
+  if (!mainTurn) return
+  try {
+    await $.turn.abort({ turnId: mainTurn })
+  } catch (e) {
+    $.ui.log(`campfire-claude: the answer did not stop: ${messageOf(e)}`, { to: 'debug' })
+  }
 }
 
 function reportChunk($: EngineInterface, turn: string, step: number, chunk: TurnStepChunk, at: number): void {
@@ -246,7 +316,7 @@ async function hookEnvOf($: EngineInterface): Promise<Record<string, string> | n
 type Child = ReturnType<EngineInterface['process']['spawn']>
 type Output = { ended: ProcessSpawnResult; stderr: string }
 
-async function follow($: EngineInterface, child: Child, serving: (helper: Helper) => void): Promise<Output> {
+async function follow($: EngineInterface, child: Child, serving: (helper: Helper) => void, command: (verb: string, json: string) => void): Promise<Output> {
   let stderr = ''
   let stdout = ''
   const read = reading(child)
@@ -261,7 +331,9 @@ async function follow($: EngineInterface, child: Child, serving: (helper: Helper
     stdout = lines.pop() ?? ''
     for (const line of lines) {
       const served = SERVING.exec(line)
+      const asked = COMMAND.exec(line)
       if (served) serving({ url: served[1]!, token: served[2]! })
+      else if (asked) command(asked[1]!, asked[2]!)
       else $.ui.log(line, { to: 'debug' })
     }
   }
@@ -288,6 +360,9 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
     own = helper
     void connect($, helper)
   }
+  const command = (verb: string, json: string): void => {
+    if (!stopped) commanded($, verb, json)
+  }
   let output: Output
   try {
     const env = await hookEnvOf($)
@@ -296,7 +371,7 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
       argv: ['node', `${$.plugin.root}/helper/campfire-helper.mjs`, '--terminal', terminal, '--transcript', transcript],
       env,
     })
-    output = await follow($, child, serving)
+    output = await follow($, child, serving, command)
   } catch (e) {
     if (!stopped) $.ui.log(failedToStart('node ausführen', e))
     return
@@ -340,13 +415,17 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  on('session.state', ($, e, next) => {
+  on('session.state', async ($, e, next) => {
+    status = e.status
     report($, { type: 'state', state: e.status })
-    return next(e)
+    const passed = await next(e)
+    drain($)
+    return passed
   })
 
   // A sub-agent's turns (agentId) are not the conversation's.
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) mainTurn = e.turnId
     if (e.agentId === undefined && reportTo) report($, { type: 'turn', turn: e.turnId, at: await now($) })
     return next(e)
   })
@@ -363,6 +442,7 @@ export const register: Register = (on) => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined && mainTurn === e.turnId) mainTurn = null
     if (e.agentId === undefined && reportTo) report($, { type: 'end', turn: e.turnId, at: await now($) })
     return next(e)
   })
