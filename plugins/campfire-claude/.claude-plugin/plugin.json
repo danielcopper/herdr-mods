@@ -1,7 +1,7 @@
 {
   "name": "campfire-claude",
   "version": "0.1.0",
-  "description": "Serves a Claude Code session in a herdr terminal to the campfire chat mod: starts the session's helper process, which serves the saved conversation and what the session writes as it comes, and opens the session's chat in the terminal's place and closes it when the session ends.",
+  "description": "Serves a Claude Code session in a herdr terminal to the campfire chat mod: starts the session's helper process, which serves the saved conversation and what the session writes as it comes and takes the chat's messages and stops; submits those messages as the person's own words and stops the running answer; and opens the session's chat in the terminal's place and closes it when the session ends.",
   "author": {
     "name": "danielcopper"
   },

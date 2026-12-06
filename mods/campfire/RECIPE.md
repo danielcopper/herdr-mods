@@ -136,12 +136,15 @@ shows; a chat the swap opens shows the chat.
 - A message goes from the chat to the helper process (`POST /send` with an id the chat makes, the text and `now` for
   Ctrl+Enter; `POST /now` for "Jetzt senden"; `POST /stop` for "Stopp"), the token in `x-campfire-token`, and from the
   helper to campfire-claude as a line on its standard output. campfire-claude submits it with
-  `$.prompt.submit({ text, asUser: true })`: at once while the session is idle; while it works it holds the message,
-  reports it queued, and submits it once the session is idle, so that "Jetzt senden" can still send it into the running
-  answer (`wait: false`, after the tool calls under way). Ctrl+Enter while the session works sends it in at once. A
-  message the session refuses comes back with its reason. "Stopp" ends the conversation's running turn with
-  `$.turn.abort`, never a sub-agent's. Such a message expands no `@` file mentions and no pasted images, and the
-  terminal shows it as a plugin's prompt.
+  `$.prompt.submit({ text, asUser: true })`: at once while the session is idle and no message it submitted waits to
+  start; while it works it holds the message, reports it queued, and submits it once the session is idle, so that "Jetzt
+  senden" can still send it into the running answer (`wait: false`, after the tool calls under way). Ctrl+Enter while
+  the session works sends it in at once. A message the session refuses comes back with its reason, and so does a queued
+  one campfire-claude no longer holds. When the terminal's helper process changes (`/clear`, `/resume`, a restart), a
+  message the old one had not taken or could not send goes back into the field, not to the new one. "Stopp" ends the
+  conversation's running turn with `$.turn.abort`, never a sub-agent's; a stop that stops nothing shows its reason above
+  the field. Such a message expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's
+  prompt.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
@@ -197,8 +200,9 @@ shows; a chat the swap opens shows the chat.
 - `focused()` in the copy `mod.open` opens is taken to name the pane focused before it opened (not yet seen on a
   device).
 - The field's Enter, Ctrl+Enter, Esc and arrow keys are the chat's bindings; a load of herdr's `keys.json` drops them.
-  herdr's own Enter then puts a line break in the field first: the chat takes it back, binds its keys again and sends.
-  herdr's textarea reports Ctrl+Enter apart from Enter (`secondary`).
+  herdr's own Enter then puts a line break in the field first: the chat takes it back, binds its keys again and sends;
+  where it cannot tell the line break from the rest of the text, it asks for Enter once more. Keys herdr did not bind
+  are named below the field until they are bound. herdr's textarea reports Ctrl+Enter apart from Enter (`secondary`).
 - An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the
   messages, not through its lines; a change to it gives them back to the cursor.
 - herdr's list scrolls to an item, not by pixels: each arrow key brings the next item's top to the top of the list.

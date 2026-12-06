@@ -68,8 +68,8 @@ _Avoid_: reasoning
 
 **Live row**:\
 A row of the turn under way that Claude Code's file does not hold yet, a thinking or an answer's text so far, as
-campfire-claude reports it to the helper process piece by piece; once the file holds the answer, its saved row takes the
-live row's place.\
+campfire-claude reports it to the helper process piece by piece, or a message sent from the text field; once the file
+holds the answer or the message, its saved row takes the live row's place.\
 _Avoid_: stream, draft
 
 **Working line** ("Arbeitet"):\
@@ -92,7 +92,9 @@ _Avoid_: pending message, draft
 
 **Helper process**:\
 The process campfire-claude starts with an interactive Claude Code session in a herdr terminal and ends with it; it
-serves the session's conversation on `127.0.0.1` and names its address and token in the terminal's label `campfire`.\
+serves the session's conversation on `127.0.0.1` and names its address and token in the terminal's label `campfire`, and
+takes the chat's messages and stops, which campfire-claude submits as the person's words or carries out on the running
+answer.\
 _Avoid_: server, daemon, sidecar
 
 **Recorded sequence**:\
