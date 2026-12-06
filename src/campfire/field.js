@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { DISCARD_PATH, SEND_PATH, STOP_PATH, TAKE_BACK_PATH } from "./conversation.js";
+import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { button } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
@@ -16,7 +16,6 @@ export const FIELD_ACTIONS = {
   older: "campfire_recall_older",
   newer: "campfire_recall_newer",
 };
-// gpui holds Ctrl+X for a second while a binding may follow, then cuts.
 export const FIELD_KEYS = [
   { keystroke: "enter", action: FIELD_ACTIONS.send, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "ctrl-x enter", action: FIELD_ACTIONS.queue, context: `${FIELD_CONTEXT} > Input` },
@@ -30,7 +29,7 @@ export const FIELD_TEXT = {
   send: "Senden",
   stop: "Stopp",
   queued: "Wartet",
-  sendNow: "Jetzt senden",
+  steer: "Jetzt senden",
   takeBack: "Zurück ins Feld",
   discard: "Verwerfen",
   failed: (reason) => `Nicht gesendet: ${reason}`,
@@ -56,7 +55,10 @@ export class Field {
     this.input.set_auto_grow(1, FIELD_ROWS);
     this.recalled = null;
     this.outbox = [];
+    this.capabilities = NO_CAPABILITIES;
     this.served = [];
+    this.unstopped = "";
+    this.answering = false;
     this.gone = new Set();
     this.returning = new Set();
     this.reclaimed = new Set();
@@ -133,34 +135,41 @@ export class Field {
     return text;
   }
 
+  offers(verb) {
+    return this.capabilities.verbs.includes(verb);
+  }
+
+  offersLane(lane) {
+    return this.offers(VERBS.send) && this.capabilities.lanes.includes(lane);
+  }
+
   send(lane, cx) {
-    if (!this.chat.offersLane(lane)) return;
+    if (!this.offersLane(lane)) return;
     const text = this.taken(cx);
     if (text !== null) this.post({ id: freshId("m"), text }, lane, cx);
   }
 
   canSendNow() {
-    return this.chat.offers("send") && this.chat.offers("stop") && this.chat.offersLane(LANES.queue);
+    return this.offers(VERBS.stop) && this.offersLane(LANES.queue);
   }
 
-  // Claude Code's chat:sendNow, without its move of backgroundable work to the background, which mods cannot reach.
   sendNow(cx) {
     if (!this.canSendNow()) return;
-    const queued = this.chat.offers("discard") ? this.shownAbove(this.served).filter((m) => m.state === "queued") : [];
+    const queued = this.offers(VERBS.discard) ? this.shownAbove().filter((m) => m.state === "queued") : [];
     const text = this.taken(cx, queued.length > 0);
     if (text === null) return;
-    const stopping = this.chat.answering();
+    const stopping = this.answering;
     cx.spawn(async (cx) => {
       const texts = [];
       for (const m of queued) {
-        const told = await this.chat.tell(DISCARD_PATH, { id: m.id });
+        const told = await this.chat.tell(VERBS.discard, { id: m.id });
         if (told.ok) {
           this.gone.add(m.id);
           texts.push(m.text);
         }
       }
       if (stopping) {
-        const told = await this.chat.tell(STOP_PATH, {});
+        const told = await this.chat.tell(VERBS.stop, {});
         if (!told.ok) this.problem = FIELD_TEXT.notStopped(told.reason);
       }
       const together = joined([...texts, text]);
@@ -175,7 +184,7 @@ export class Field {
     this.outbox = [...this.outbox.filter((m) => m.id !== id), sending];
     this.chat.sent(cx);
     cx.spawn(async (cx) => {
-      const told = await this.chat.tell(SEND_PATH, { id, text, lane });
+      const told = await this.chat.tell(VERBS.send, { id, text, lane });
       if (told.ok) sending.acked = true;
       else if (this.served.some((m) => m.id === id)) {
         this.outbox = this.outbox.filter((m) => m !== sending);
@@ -185,15 +194,15 @@ export class Field {
     });
   }
 
-  takeOut(m, path, cx) {
-    const back = path === TAKE_BACK_PATH;
+  takeOut(m, verb, cx) {
+    const back = verb === VERBS.takeBack;
     if (m.local) {
       this.outbox = this.outbox.filter((o) => o.id !== m.id);
       if (back) this.putBack([m.text]);
       return cx.notify();
     }
     cx.spawn(async (cx) => {
-      const told = await this.chat.tell(path, { id: m.id });
+      const told = await this.chat.tell(verb, { id: m.id });
       if (told.ok) {
         this.gone.add(m.id);
         this.outbox = this.outbox.filter((o) => o.id !== m.id);
@@ -206,13 +215,17 @@ export class Field {
 
   stop(cx) {
     cx.spawn(async (cx) => {
-      const told = await this.chat.tell(STOP_PATH, {});
+      const told = await this.chat.tell(VERBS.stop, {});
       this.problem = told.ok ? "" : FIELD_TEXT.notStopped(told.reason);
       this.chat.told(cx);
     });
   }
 
-  update(messages, cx) {
+  update(live, cx, capabilities = this.capabilities) {
+    this.capabilities = capabilities;
+    this.unstopped = live.unstopped;
+    this.answering = live.connected && (live.state === "busy" || live.state === "waiting");
+    const messages = live.messages;
     this.served = messages;
     const ids = new Set(messages.map((m) => m.id));
     for (const id of this.gone) if (!ids.has(id)) this.gone.delete(id);
@@ -220,9 +233,9 @@ export class Field {
     if (!returned.length) return;
     for (const m of returned) this.returning.add(m.id);
     this.putBack(returned.filter((m) => !this.reclaimed.has(m.id)).map((m) => m.text));
-    if (!this.chat.offers("take-back")) return;
+    if (!this.offers(VERBS.takeBack)) return;
     cx.spawn(async (cx) => {
-      for (const m of returned) await this.chat.tell(TAKE_BACK_PATH, { id: m.id });
+      for (const m of returned) await this.chat.tell(VERBS.takeBack, { id: m.id });
       this.chat.told(cx);
     });
   }
@@ -237,9 +250,9 @@ export class Field {
   }
 
   // Not sent again: the next helper process may serve another conversation (/clear, /resume).
-  reclaim(served) {
+  reclaim() {
     const lost = [
-      ...served.filter((m) => m.state === "failed"),
+      ...this.served.filter((m) => m.state === "failed"),
       ...this.outbox.filter((m) => m.state === "failed" || !m.acked),
     ];
     this.outbox = [];
@@ -251,18 +264,18 @@ export class Field {
     return this.outbox.filter((m) => m.state === "sending" && !ids.has(m.id)).map(({ id, text }) => ({ id, kind: "user", text }));
   }
 
-  shownAbove(served) {
-    const shown = served.filter((m) => (m.state === "queued" || m.state === "failed") && !this.gone.has(m.id));
-    const ids = new Set(served.map((m) => m.id));
+  shownAbove() {
+    const shown = this.served.filter((m) => (m.state === "queued" || m.state === "failed") && !this.gone.has(m.id));
+    const ids = new Set(this.served.map((m) => m.id));
     return [...shown, ...this.outbox.filter((m) => m.state === "failed" && !ids.has(m.id)).map((m) => ({ ...m, local: true }))];
   }
 
   message(m, t) {
     const id = `campfire-message-${m.id}`;
     const buttons = [
-      this.chat.offers("send") && this.chat.offersLane(LANES.steer) && button(t, `${id}-send`, FIELD_TEXT.sendNow, false, (cx) => this.post(m, LANES.steer, cx)),
-      (m.local || this.chat.offers("take-back")) && button(t, `${id}-take-back`, FIELD_TEXT.takeBack, false, (cx) => this.takeOut(m, TAKE_BACK_PATH, cx)),
-      (m.local || this.chat.offers("discard")) && button(t, `${id}-discard`, FIELD_TEXT.discard, false, (cx) => this.takeOut(m, DISCARD_PATH, cx)),
+      this.offersLane(LANES.steer) && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
+      (m.local || this.offers(VERBS.takeBack)) && button(t, `${id}-take-back`, FIELD_TEXT.takeBack, false, (cx) => this.takeOut(m, VERBS.takeBack, cx)),
+      (m.local || this.offers(VERBS.discard)) && button(t, `${id}-discard`, FIELD_TEXT.discard, false, (cx) => this.takeOut(m, VERBS.discard, cx)),
     ].filter(Boolean);
     return h_flex().id(id).w_full().gap(10).items_center().px(10).py(6).rounded(8).bg(t.raised)
       .child(div().flex_none().text_size(12).text_color(t.muted).child(m.state === "queued" ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? "")))
@@ -270,15 +283,15 @@ export class Field {
       .children(buttons.map((b) => b.flex_none()));
   }
 
-  draw(t, { messages, unstopped, answering, column, padding }) {
-    const above = this.shownAbove(messages);
+  draw(t, column, padding) {
+    const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
-      ["campfire-field-unstopped", unstopped && FIELD_TEXT.notStopped(unstopped)],
+      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped)],
       ["campfire-field-keys", this.keysProblem],
     ].filter(([, text]) => text);
-    const sends = this.chat.offers("send");
-    const stops = answering && this.chat.offers("stop");
+    const sends = this.offers(VERBS.send);
+    const stops = this.answering && this.offers(VERBS.stop);
     const control = stops
       ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
       : sends && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));

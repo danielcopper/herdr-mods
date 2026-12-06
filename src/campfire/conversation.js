@@ -4,10 +4,8 @@ import { onThisMachine } from "../../lib/machine.js";
 export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
-export const SEND_PATH = "/send";
-export const STOP_PATH = "/stop";
-export const TAKE_BACK_PATH = "/take-back";
-export const DISCARD_PATH = "/discard";
+export const VERBS = { send: "send", stop: "stop", takeBack: "take-back", discard: "discard" };
+export const NO_CAPABILITIES = { verbs: [], lanes: [] };
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
 // A terminal of another machine is not served yet.
@@ -71,10 +69,10 @@ function helperError(body) {
 
 const helperFailure = (status, body) => helperError(body) || `der Helper-Prozess antwortete mit ${status}`;
 
-export async function tellHelper(address, path, body) {
+export async function tellHelper(address, verb, body) {
   const [, origin, token] = HELPER_ADDRESS.exec(address);
   try {
-    const response = await fetch(`${origin}${path}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(`${origin}/${verb}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
     return response.ok ? { ok: true } : { ok: false, reason: helperFailure(response.status, await response.text()) };
   } catch (e) {
     return { ok: false, reason: e.message };
