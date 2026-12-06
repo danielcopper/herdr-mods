@@ -9,8 +9,8 @@ let servedTranscript: string | null = null
 // way goes in the next, a block's consecutive pieces joined. After a report
 // that failed, the next starts with the session's state anew, the messages
 // the mod holds, and what the failed one said of the chat's messages.
-type Held = { id: string; text: string }
-type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: Held[] }
+type ChatMessage = { id: string; text: string }
+type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[] }
 const MESSAGE_EVENTS = new Set(['queued', 'sent', 'unsent'])
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
@@ -32,7 +32,7 @@ let unreported: Report[] = []
 let retry: Timer | null = null
 let lastAt = 0
 // The chat's messages wait here, not in the session's own queue, so that one can still go into the running answer.
-let held: Held[] = []
+let queued: ChatMessage[] = []
 let submitting = false
 let status = 'idle'
 let states = 0
@@ -59,7 +59,7 @@ function send($: EngineInterface, again = false): void {
     .then(() => send($))
 }
 
-const helloOf = (state: string): Report => ({ type: 'hello', state, ...(held.length ? { queued: held.map(({ id, text }) => ({ id, text })) } : {}) })
+const helloOf = (state: string): Report => ({ type: 'hello', state, ...(queued.length ? { queued: queued.map(({ id, text }) => ({ id, text })) } : {}) })
 
 async function deliver($: EngineInterface, to: Helper): Promise<void> {
   const hello: Report[] = resync ? [helloOf(await stateOf($)), ...unreported] : []
@@ -147,27 +147,27 @@ function commanded($: EngineInterface, verb: string, json: string): void {
   if (typeof asked.text === 'string') take($, { id: asked.id, text: asked.text }, asked.now === true)
 }
 
-function take($: EngineInterface, message: Held, now: boolean): void {
+function take($: EngineInterface, message: ChatMessage, now: boolean): void {
   if (now && status !== 'idle') return void submit($, message, false)
-  if (status === 'idle' && !submitting && !held.length) return void submit($, message, true)
-  held.push(message)
+  if (status === 'idle' && !submitting && !queued.length) return void submit($, message, true)
+  queued.push(message)
   report($, { type: 'queued', id: message.id })
 }
 
 function sendNow($: EngineInterface, id: string): void {
-  const at = held.findIndex((m) => m.id === id)
+  const at = queued.findIndex((m) => m.id === id)
   if (at < 0) return
-  const [message] = held.splice(at, 1)
+  const [message] = queued.splice(at, 1)
   void submit($, message!, false)
 }
 
 function drain($: EngineInterface): void {
-  if (status === 'idle' && !submitting && held.length) void submit($, held.shift()!, true)
+  if (status === 'idle' && !submitting && queued.length) void submit($, queued.shift()!, true)
 }
 
-export const submitArgs = (message: Held, wait: boolean): PromptSubmitArgs => ({ text: message.text, asUser: true, ...(wait ? {} : { wait: false }) })
+export const submitArgs = (message: ChatMessage, wait: boolean): PromptSubmitArgs => ({ text: message.text, asUser: true, ...(wait ? {} : { wait: false }) })
 
-async function submit($: EngineInterface, message: Held, wait: boolean): Promise<void> {
+async function submit($: EngineInterface, message: ChatMessage, wait: boolean): Promise<void> {
   if (wait) submitting = true
   const seen = states
   let refused: string | null = null

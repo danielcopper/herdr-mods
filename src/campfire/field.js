@@ -166,7 +166,7 @@ export class Field {
     return this.outbox.filter((m) => m.state === "sending" && !ids.has(m.id)).map(({ id, text }) => ({ id, kind: "user", text }));
   }
 
-  waiting(served) {
+  shownAbove(served) {
     const ids = new Set(served.map((m) => m.id));
     return [...served, ...this.outbox.filter((m) => m.state === "failed" && !ids.has(m.id))];
   }
@@ -181,7 +181,7 @@ export class Field {
   }
 
   draw(t, { messages, unstopped, working, column, padding }) {
-    const waiting = this.waiting(messages);
+    const above = this.shownAbove(messages);
     const problems = [
       ["campfire-field-problem", this.problem],
       ["campfire-field-unstopped", unstopped && FIELD_TEXT.notStopped(unstopped)],
@@ -197,7 +197,7 @@ export class Field {
       .child(Textarea.new(this.input).flex_1().text_size(13.5).text_color(t.foreground));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
-        .children(waiting.map((m) => this.message(m, t)))
+        .children(above.map((m) => this.message(m, t)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(h_flex().w_full().gap(8).items_end()
           .child(box)

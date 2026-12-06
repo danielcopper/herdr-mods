@@ -428,7 +428,7 @@ class Live {
     return true;
   }
 
-  waiting(id) {
+  queued(id) {
     return this.messages.get(id)?.state === "queued";
   }
 
@@ -617,7 +617,7 @@ function serve(transcript, token) {
   };
   const sendNow = async (body) => {
     const { id } = askedOf(body);
-    if (!live.waiting(id)) throw refused(409, `no queued message ${id}`);
+    if (!live.queued(id)) throw refused(409, `no queued message ${id}`);
     tell("now", { id });
   };
 
