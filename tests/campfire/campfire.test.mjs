@@ -1899,7 +1899,7 @@ test("when the terminal's helper process changes, the messages the old one did n
   assert.deepEqual(posted(host).map(([path]) => path), ["/send"]);
 });
 
-test("keys herdr did not bind are named below the field until they are bound, whatever is sent meanwhile", async () => {
+test("keys herdr did not bind are named above the field until they are bound, whatever is sent meanwhile", async () => {
   let missing = 1;
   const live = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - missing } }, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;

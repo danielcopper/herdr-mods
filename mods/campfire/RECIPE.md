@@ -202,7 +202,7 @@ shows; a chat the swap opens shows the chat.
 - The field's Enter, Ctrl+Enter, Esc and arrow keys are the chat's bindings; a load of herdr's `keys.json` drops them.
   herdr's own Enter then puts a line break in the field first: the chat takes it back, binds its keys again and sends;
   where it cannot tell the line break from the rest of the text, it asks for Enter once more. Keys herdr did not bind
-  are named below the field until they are bound. herdr's textarea reports Ctrl+Enter apart from Enter (`secondary`).
+  are named above the field until they are bound. herdr's textarea reports Ctrl+Enter apart from Enter (`secondary`).
 - An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the
   messages, not through its lines; a change to it gives them back to the cursor.
 - herdr's list scrolls to an item, not by pixels: each arrow key brings the next item's top to the top of the list.
