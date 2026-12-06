@@ -1746,6 +1746,17 @@ test("Ctrl+Enter sends now: the running answer stops, then the queued messages a
   ]);
 });
 
+test("Ctrl+Enter in an empty field sends the queued messages now, together, once the running answer stops", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/discard");
+  await answerAt(host, "/stop");
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/discard", undefined, undefined], ["/stop", undefined, undefined], ["/send", WAITING_MESSAGE.text, "queue"]]);
+});
+
 test("a stop for Ctrl+Enter the helper process refuses is named above the field, and the field's text still goes to the queue lane", async () => {
   const { view, cx, host } = await liveChat();
   host.field.type(SENT_MESSAGE.text, cx);
@@ -1878,6 +1889,20 @@ test("when herdr gives the chat's pane the keyboard, the field takes it", async 
   assert.ok(JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8")).focusable, "herdr hands focus only to a focusable mod");
 });
 
+test('"Jetzt senden" for a waiting message the helper process refuses leaves that message waiting above the field, once, and names why', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const { id } = WAITING_MESSAGE;
+  await polled(live, SENT_MESSAGES.served.queued);
+  click(view, cx, `campfire-message-${id}-send`);
+  await settle();
+  await answerAt(host, "/send", { status: 409, body: JSON.stringify({ error: `message ${id} is sent already` }) });
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), `Nicht jetzt gesendet: message ${id} is sent already`);
+  assert.equal(findAll(view.render(), (e) => /^campfire-message-[^-]+$/.test(e.with.id?.[0] ?? "")).length, 1);
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt sendenZurück ins FeldVerwerfen`);
+  assert.ok(!shown(view).includes(WAITING_MESSAGE.text));
+});
+
 test('a message the helper process could not send shows its reason above the field, and "Jetzt senden" sends it again under its id to the steer lane; so does one whose sending failed in the chat', async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
@@ -1947,7 +1972,7 @@ test('a message whose sending failed in the chat goes back into the field with "
   for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
 });
 
-test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane and stop, Ctrl+X Enter and Ctrl+Enter send nothing', async () => {
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane, Ctrl+X Enter sends nothing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
   const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
   assert.ok(capabilities);
   const live = await liveChat({}, bare);
@@ -1960,6 +1985,13 @@ test('the chat offers only the verbs and lanes the helper process names: without
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.queue);
   act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  await polled(live, { ...SENT_MESSAGES.served.queued, capabilities: { verbs: ["send", "take-back", "discard"], lanes: ["queue"] } });
+  assert.equal(textOf(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`)), `Wartet${WAITING_MESSAGE.text}Zurück ins FeldVerwerfen`);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  act(view, cx, chat.FIELD_ACTIONS.send);
   await settle();
   assert.deepEqual(posted(host), []);
   assert.equal(host.field.value(), SENT_MESSAGE.text);
