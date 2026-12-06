@@ -340,17 +340,20 @@ export class Field {
     const stopping = this.answering;
     cx.spawn(async (cx) => {
       const texts = [];
+      let problem = "";
       for (const m of queued) {
         const told = await this.chat.tell(VERBS.discard, { id: m.id });
-        if (told.ok && !told.went) {
+        if (!told.ok) problem = FIELD_TEXT.notTakenOut(told.reason);
+        else if (!told.went) {
           this.gone.add(m.id);
           texts.push(m.text);
         }
       }
       const stop = stopping ? await this.chat.tell(VERBS.stop, {}) : { ok: true };
+      if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
       const together = joined([...texts, text]);
       if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
-      if (!stop.ok) this.problem = FIELD_TEXT.notStopped(stop.reason);
+      if (problem) this.problem = problem;
       if (!together) this.chat.told(cx);
     });
   }

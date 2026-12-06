@@ -1770,6 +1770,20 @@ test("Ctrl+Enter leaves out of what it sends a queued message the session took b
   assert.deepEqual([path, body.text, body.lane], ["/send", SENT_MESSAGE.text, "queue"]);
 });
 
+test("a discard for Ctrl+Enter the helper process refuses is named above the field, and that message stays out of what is sent", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/discard", { status: 504, body: JSON.stringify({ error: "campfire-claude hat nicht geantwortet" }) });
+  await answerAt(host, "/stop");
+  const [path, body] = posted(host).at(-1);
+  assert.deepEqual([path, body.text, body.lane], ["/send", SENT_MESSAGE.text, "queue"]);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: campfire-claude hat nicht geantwortet");
+});
+
 test("a stop for Ctrl+Enter the helper process refuses is named above the field, and the field's text still goes to the queue lane", async () => {
   const { view, cx, host } = await liveChat();
   host.field.type(SENT_MESSAGE.text, cx);

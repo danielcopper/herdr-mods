@@ -152,13 +152,14 @@ shows; a chat the swap opens shows the chat.
   senden" sends a queued message to the steer lane, which takes it out of the queue; "Zurück ins Feld" and "Verwerfen"
   take it out too, once campfire-claude reports it took the message out of its queue; one the session took meanwhile is
   neither put back nor sent twice: the chat says it went and shows it as sent, and Ctrl+Enter leaves it out. Where
-  campfire-claude does not report within 5 seconds, the message stays, with the reason, and a take-back it reports later
-  still brings the text back into the field. After a stop the held messages go to the session next. A message the
-  session refuses comes back with its reason, and so does a queued one campfire-claude no longer holds. When the
-  terminal's conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to
-  neither conversation: the new helper process serves them as returned, and the chat puts them back into the field and
-  takes them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message
-  the old one had not taken or could not send goes back into the field too, not to the new one. "Stopp" ends the
+  campfire-claude does not report within 5 seconds, the message stays, with the reason, and a take-back or discard it
+  reports later, also one whose report failed first, still brings the text back into the field; "Jetzt senden" is
+  refused while a take-out is under way. After a stop the held messages go to the session next. A message the session
+  refuses comes back with its reason, and so does a queued one campfire-claude no longer holds. When the terminal's
+  conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to neither
+  conversation: the new helper process serves them as returned, and the chat puts them back into the field and takes
+  them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message the
+  old one had not taken or could not send goes back into the field too, not to the new one. "Stopp" ends the
   conversation's running turn with `$.turn.abort`, never a sub-agent's, also while the session waits on a permission
   prompt, whose tool call then does not run; a stop that stops nothing shows its reason above the field until the
   session is idle. A message the person types in the terminal while an answer runs shows as their bubble too. A message

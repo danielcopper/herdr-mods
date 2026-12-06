@@ -705,6 +705,51 @@ test("a take-out the mod does not answer within 5 seconds is answered 504, a sec
   assert.deepEqual(get(address).body.live.messages, [{ ...waiting, state: "returned" }]);
 });
 
+test("a take-out campfire-claude reports only after the hold serves the message as returned whatever the verb, also where a hello meanwhile said campfire-claude no longer holds it: its text is never lost", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const { takeBack } = SENT_MESSAGES.steps;
+  const discarded = await addressOf(startHelper());
+  const helloFirst = await addressOf(startHelper());
+  for (const address of [discarded, helloFirst]) queuedAt(address, waiting);
+  const answers = await Promise.all([askLater(discarded, { path: "/discard", body: { id: waiting.id } }), askLater(helloFirst, takeBack.asked)]);
+  assert.deepEqual(answers.map((a) => a.status), [504, 504]);
+  report(discarded, [{ type: "taken-out", id: waiting.id }]);
+  report(helloFirst, [{ type: "hello", state: "busy" }, ...takeBack.reported]);
+  for (const address of [discarded, helloFirst]) assert.deepEqual(get(address).body.live.messages, [{ ...waiting, state: "returned" }]);
+});
+
+test('"Jetzt senden" for a message whose take-out is under way is refused, so nothing shows a message that never went', async () => {
+  const { waiting } = SENT_MESSAGES;
+  const { takeBack } = SENT_MESSAGES.steps;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  queuedAt(address, waiting);
+  const back = askLater(address, takeBack.asked);
+  await until("the take-back on stdout", () => commandsOf(helper).length === 2);
+  assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 409, body: { error: `message ${waiting.id} is being taken out` } });
+  report(address, takeBack.reported);
+  assert.deepEqual(await back, { status: 200, body: {} });
+  const { live } = get(address).body;
+  assert.deepEqual([live.rows, live.messages], [[], undefined]);
+  assert.equal(commandsOf(helper).length, 2);
+});
+
+test("a take-out of a message the helper process served as sent and has since let go, at a turn's end or once the session file holds it, is answered as gone", async () => {
+  const { waiting, sent } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  queuedAt(address, waiting);
+  ask(address, { path: "/send", body: toQueue(sent) });
+  report(address, [{ type: "sent", id: sent.id }]);
+  helper.write(SENT_MESSAGES.session.sent);
+  assert.deepEqual(get(address).body.live.rows, [], "the session file holds it");
+  report(address, [{ type: "sent", id: waiting.id }, { type: "end", turn: "t1", at: 1000 }]);
+  assert.deepEqual(get(address).body.live.rows, []);
+  for (const id of [waiting.id, sent.id]) {
+    for (const path of ["/take-back", "/discard"]) assert.deepEqual(ask(address, { path, body: { id } }), { status: 200, body: { went: true } }, `${path} ${id}`);
+  }
+});
+
 test("a failed message the chat takes back or discards leaves what the helper process serves, and nothing goes to the mod, which holds none; one the helper does not hold is refused", async () => {
   const { waiting, sent } = SENT_MESSAGES;
   const helper = startHelper();

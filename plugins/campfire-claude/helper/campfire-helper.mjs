@@ -25,12 +25,14 @@
 // message is answered only once the mod reports it took the message out of
 // its queue ("taken-out": {}) or that the session had taken it ("went":
 // { went: true }, the message then served as sent); one of a message the
-// chat sent that is not queued is answered { went: true } at once; with no
-// report within 5 s, 504 { error }, and a take-back the mod reports later
-// serves the message as returned. It answers 409 { error } to a /send of a
-// message it holds that it cannot send again, to a /take-back or /discard of
-// an id it holds no queued, failed or returned message of, and to one of a
-// message whose take-out is under way.
+// chat sent that is not queued, or that the helper served as sent and has
+// let go since, is answered { went: true } at once; with no report within
+// 5 s, 504 { error }, and a take-out the mod reports later serves the
+// message as returned, also where a hello meant it failed meanwhile. It
+// answers 409 { error } to a /send of a message it holds that it cannot send
+// again or whose take-out is under way, to a /take-back or /discard of an id
+// it holds no queued, failed or returned message of, and to one of a message
+// whose take-out is under way.
 //
 // GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
 // [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
@@ -388,6 +390,7 @@ class Live {
   skipping = false;
   messages = new Map();
   dropped = new Set();
+  delivered = new Set();
   leaving = new Map();
   claimed = new Set();
   order = 0;
@@ -470,12 +473,14 @@ class Live {
     const entry = this.leaving.get(e.id);
     const message = this.messages.get(e.id);
     this.leaving.delete(e.id);
+    const held = message?.state === "queued" || message?.state === "failed";
+    if (held) delete message.reason;
     if (e.type === "went") {
-      if (message?.state === "queued") Object.assign(message, { state: "sent", order: ++this.order });
+      if (held) Object.assign(message, { state: "sent", order: ++this.order });
       return entry?.late ? undefined : entry?.answer({ went: true });
     }
-    if (message?.state === "queued" && entry?.late && entry.verb === "take-back") message.state = "returned";
-    else if (message?.state === "queued") {
+    if (held && entry?.late) message.state = "returned";
+    else if (held) {
       this.messages.delete(e.id);
       this.dropped.add(e.id);
     }
@@ -543,7 +548,11 @@ class Live {
     if (e?.type === "end") {
       if (e.turn === this.runningTurn) this.runningTurn = null;
       this.unstopped = null;
-      for (const message of this.messages.values()) if (message.state === "sent") this.messages.delete(message.id);
+      for (const message of this.messages.values()) {
+        if (message.state !== "sent") continue;
+        this.delivered.add(message.id);
+        this.messages.delete(message.id);
+      }
     }
     if (!isText(e?.turn) || !isTime(e.at)) return;
     if (this.skipping && e.type !== "turn") return;
@@ -565,6 +574,7 @@ class Live {
       const saved = rows.find((r) => r.kind === "user" && !message.known.has(r.id) && !this.claimed.has(r.id) && r.text.trim() === message.text.trim());
       if (!saved) continue;
       this.claimed.add(saved.id);
+      this.delivered.add(message.id);
       this.messages.delete(message.id);
     }
     if (!this.turn) return;
@@ -683,13 +693,14 @@ function serve(transcript, token) {
     const { id, text, lane } = askedOf(body);
     if (typeof text !== "string" || !text.trim()) throw refused(400, "no text in the message");
     if (!LANES.has(lane)) throw refused(400, "no lane");
+    if (live.leaving.has(id)) throw refused(409, `message ${id} is being taken out`);
     if (!live.send(id, text, lane, (await saved()).rows)) throw refused(409, `message ${id} is sent already`);
     tell("send", { id, text, lane });
   };
   const takeOut = (verb) => async (body) => {
     const { id } = askedOf(body);
     const state = live.messages.get(id)?.state;
-    if (state === "sending" || state === "sent") return { went: true };
+    if (state === "sending" || state === "sent" || live.delivered.has(id)) return { went: true };
     if (state !== "queued") {
       if (live.takeOut(id) === null) throw refused(409, `no queued, failed or returned message ${id}`);
       return {};
