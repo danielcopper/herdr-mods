@@ -8218,8 +8218,11 @@ export function spanStarts(lengths, gap, pad = 0) {
 }
 
 // herdr runs a scroll_to_item at its next frame: until the handle has moved from
-// where it stood (`s.revealed.from`), the list stands where that scroll goes
-// (`s.revealed.to`).
+// where it stood (`from`), the list stands where that scroll goes (`to`).
+export function reveal(s, from, to) {
+  s.revealed = from === to ? null : { from, to };
+}
+
 export function scrolledOffset(s, offset) {
   if (s.revealed?.from === offset) return s.revealed.to;
   s.revealed = null;
@@ -11822,13 +11825,12 @@ export function leftBand(s, at) {
 
 // As herdr's scroll_to_item(0) on a list scrolled to `at`.
 export function revealTop(s, at) {
-  s.revealed = { from: at.offset, to: 0 };
+  reveal(s, at.offset, 0);
 }
 
 // As herdr's scroll_to_item: the smallest scroll that shows the card.
 export function revealCard(s, at, content, top, height) {
-  const to = revealOffset({ offset: at.offset, viewport: at.viewport, content }, top, height);
-  s.revealed = to === at.offset ? null : { from: at.offset, to };
+  reveal(s, at.offset, revealOffset({ offset: at.offset, viewport: at.viewport, content }, top, height));
 }
 
 // A list of lines drawn in its band (a table's, an Issues tab's): its state

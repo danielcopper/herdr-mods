@@ -1319,8 +1319,11 @@ export function spanStarts(lengths, gap, pad = 0) {
 }
 
 // herdr runs a scroll_to_item at its next frame: until the handle has moved from
-// where it stood (`s.revealed.from`), the list stands where that scroll goes
-// (`s.revealed.to`).
+// where it stood (`from`), the list stands where that scroll goes (`to`).
+export function reveal(s, from, to) {
+  s.revealed = from === to ? null : { from, to };
+}
+
 export function scrolledOffset(s, offset) {
   if (s.revealed?.from === offset) return s.revealed.to;
   s.revealed = null;
@@ -1411,7 +1414,7 @@ export default class Campfire extends View {
     this.lastOffset = 0;
     this.scroll = VirtualListScrollHandle.new();
     this.sizes = [];
-    this.keyScroll = { revealed: null };
+    this.revealed = null;
     this.listFocus = cx.focus_handle();
     this.field = new Field(this, cx);
     this.followCommands(cx);
@@ -1625,7 +1628,7 @@ export default class Campfire extends View {
   sent(cx) {
     this.takeRows();
     this.follow = true;
-    this.keyScroll.revealed = null;
+    this.revealed = null;
     this.scroll.scroll_to_bottom();
     cx.notify();
   }
@@ -1655,7 +1658,7 @@ export default class Campfire extends View {
     const at = this.scroll.offset().y;
     if (e.key === "end") {
       this.follow = true;
-      this.keyScroll.revealed = null;
+      this.revealed = null;
       this.scroll.scroll_to_bottom();
       return cx.notify();
     }
@@ -1671,14 +1674,14 @@ export default class Campfire extends View {
     index = Math.max(0, Math.min(index, this.sizes.length - 1));
     if (starts[index] < at) {
       this.follow = false;
-      this.keyScroll.revealed = { from: at, to: starts[index] };
+      reveal(this, at, starts[index]);
     }
     this.scroll.scroll_to_item(index, "top");
     cx.notify();
   }
 
   trackFollow() {
-    const at = scrolledOffset(this.keyScroll, this.scroll.offset().y);
+    const at = scrolledOffset(this, this.scroll.offset().y);
     if (at + this.scroll.viewport_size().height >= this.scroll.content_size().height - 2) this.follow = true;
     else if (at < this.lastOffset - 4) this.follow = false;
     this.lastOffset = at;
