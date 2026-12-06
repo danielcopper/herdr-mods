@@ -12,7 +12,9 @@ lane, `stop`, `take-back` and `discard`. A message goes to the lane `steer` (int
 calls under way, or a turn of its own while the session is idle) or to the lane `queue` (held until the session is
 idle). Each agent's helper names the verbs and lanes its agent carries out as `capabilities` in every conversation
 answer, and the chat offers only those: a control whose verb is missing is not drawn. A helper for another agent
-(opencode, pi) therefore needs no change to the chat's controls, only the subset its agent supports.
+(opencode, pi) therefore needs no change to the chat's controls, only the subset its agent supports. A helper confirms a
+`take-back` or `discard` only once its agent's mod has taken the message out of what it holds; a message the session
+already took is answered as gone, so the chat neither puts it back into the field nor sends it twice.
 
 The lanes are named as opencode names them (pi calls the queue lane follow-up). The comparison behind it (issue #55,
 ruling of 2026-12-06): Claude Code, opencode and pi all send a message typed while an answer runs into that answer on

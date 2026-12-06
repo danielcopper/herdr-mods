@@ -12,7 +12,7 @@ let servedTranscript: string | null = null
 type ChatMessage = { id: string; text: string }
 type Lane = 'steer' | 'queue'
 type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[]; returned?: ChatMessage[] }
-const MESSAGE_EVENTS = new Set(['queued', 'sent', 'unsent'])
+const MESSAGE_EVENTS = new Set(['queued', 'sent', 'unsent', 'taken-out', 'went'])
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
 const COMMAND = /^campfire-helper: (send|stop|take-back|discard) (\{.*\})$/
@@ -163,7 +163,7 @@ function commanded($: EngineInterface, verb: string, json: string): void {
   }
   if (verb === 'stop') return void stop($)
   if (typeof asked.id !== 'string') return
-  if (verb === 'take-back' || verb === 'discard') return void takeOut(asked.id)
+  if (verb === 'take-back' || verb === 'discard') return void leave($, asked.id)
   if (typeof asked.text === 'string' && LANES.has(asked.lane as string)) take($, { id: asked.id, text: asked.text }, asked.lane as Lane)
 }
 
@@ -183,6 +183,12 @@ function take($: EngineInterface, message: ChatMessage, lane: Lane): void {
 function takeOut(id: string): ChatMessage | null {
   const at = queued.findIndex((m) => m.id === id)
   return at < 0 ? null : queued.splice(at, 1)[0]!
+}
+
+// A message the mod holds nowhere goes to no session either; one it has taken went.
+function leave($: EngineInterface, id: string): void {
+  const out = takeOut(id) !== null || !taken.has(id)
+  report($, { type: out ? 'taken-out' : 'went', id })
 }
 
 function returnQueued(): void {

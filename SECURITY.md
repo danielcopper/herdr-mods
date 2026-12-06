@@ -86,10 +86,11 @@ credentials.
   answers, where a tool call starts and a model response stops, and where a turn begins and ends, and the session's
   state, never a tool's input or output, nor anything of a sub-agent), with `POST http://127.0.0.1:<port>/live` and the
   token in `x-campfire-token`: the one network host it declares. While its reports fail, it sends the session's state
-  again every 5 seconds, one request at a time, until one gets through. It takes the chat's messages and stops from its
-  helper's standard output, and only while that helper runs: it submits a message to the session as the person's own
-  words (`$.prompt.submit({ text, asUser: true })`), which expands no `@` file mention and no image, and a stop ends the
-  conversation's running turn (`$.turn.abort`).
+  again every 5 seconds, one request at a time, until one gets through. It takes the chat's messages, stops, take-backs
+  and discards from its helper's standard output, and only while that helper runs, and reports for each take-back or
+  discard whether it took the message out of its queue or the session had already taken it: it submits a message to the
+  session as the person's own words (`$.prompt.submit({ text, asUser: true })`), which expands no `@` file mention and
+  no image, and a stop ends the conversation's running turn (`$.turn.abort`).
 - **The helper process** reads the session's transcript (the file Claude Code names for the session, under
   `~/.claude/projects/`, or `CLAUDE_CONFIG_DIR`'s `projects/` where that is set) again once its size or time changes,
   and serves only the text of the messages typed at the prompt (a slash command as its name and arguments, a shell
@@ -103,8 +104,9 @@ credentials.
   keeps out other programs and users that only reach the port; a report it takes only with the token too, as JSON of at
   most 4 MiB. With the token it also takes a message (into the running answer or held until the session is idle), a
   stop, and the taking back or discarding of a held message, and writes each as one line on its standard output for
-  campfire-claude, so whoever can read the terminal's labels through herdr can also type into the session. It opens no
-  connection of its own. It ends with the session's process, which it checks every two seconds. It writes nothing but
-  the label, and logs only to Claude Code's debug log, through campfire-claude; where it cannot start or ends with an
-  error, campfire-claude shows one line in the session's terminal with the step, or the exit code and the helper's last
-  line on stderr.
+  campfire-claude, answering a take-back or discard of a held message only once campfire-claude reports it, or after 5
+  seconds without a report, so whoever can read the terminal's labels through herdr can also type into the session. It
+  opens no connection of its own. It ends with the session's process, which it checks every two seconds. It writes
+  nothing but the label, and logs only to Claude Code's debug log, through campfire-claude; where it cannot start or
+  ends with an error, campfire-claude shows one line in the session's terminal with the step, or the exit code and the
+  helper's last line on stderr.

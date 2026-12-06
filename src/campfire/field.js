@@ -36,6 +36,7 @@ export const FIELD_TEXT = {
   notConnected: "campfire-claude meldet sich nicht",
   notSentNow: (reason) => `Nicht jetzt gesendet: ${reason}`,
   notTakenOut: (reason) => `Nicht aus der Warteschlange genommen: ${reason}`,
+  went: "Die Nachricht war schon an Claude Code gegangen.",
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
   rebound: REBOUND,
   notBound: (reason) => `Enter, Strg+X Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
@@ -163,7 +164,7 @@ export class Field {
       const texts = [];
       for (const m of queued) {
         const told = await this.chat.tell(VERBS.discard, { id: m.id });
-        if (told.ok) {
+        if (told.ok && !told.went) {
           this.gone.add(m.id);
           texts.push(m.text);
         }
@@ -201,12 +202,14 @@ export class Field {
     }
     cx.spawn(async (cx) => {
       const told = await this.chat.tell(verb, { id: m.id });
-      if (told.ok) {
+      if (!told.ok) this.problem = FIELD_TEXT.notTakenOut(told.reason);
+      else if (told.went) this.problem = FIELD_TEXT.went;
+      else {
         this.gone.add(m.id);
         this.outbox = this.outbox.filter((o) => o.id !== m.id);
         if (back) this.putBack([m.text]);
         this.problem = "";
-      } else this.problem = FIELD_TEXT.notTakenOut(told.reason);
+      }
       this.chat.told(cx);
     });
   }

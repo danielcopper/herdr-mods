@@ -21,9 +21,16 @@
 // its text back into the text field or dropping it. The helper hands each
 // to the Claude Code mod as a line on stdout,
 // "campfire-helper: <send|stop|take-back|discard> <JSON>" (a take-back or
-// discard only of a queued message). It answers 409 { error } to a /send of
-// a message it holds that it cannot send again, and to a /take-back or
-// /discard of an id it holds no queued, failed or returned message of.
+// discard only of a queued message). A take-back or discard of a queued
+// message is answered only once the mod reports it took the message out of
+// its queue ("taken-out": {}) or that the session had taken it ("went":
+// { went: true }, the message then served as sent); one of a message the
+// chat sent that is not queued is answered { went: true } at once; with no
+// report within 5 s, 504 { error }, and a take-back the mod reports later
+// serves the message as returned. It answers 409 { error } to a /send of a
+// message it holds that it cannot send again, to a /take-back or /discard of
+// an id it holds no queued, failed or returned message of, and to one of a
+// message whose take-out is under way.
 //
 // GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
 // [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
@@ -353,6 +360,9 @@ const STATES = new Set(["busy", "waiting", "idle"]);
 const MESSAGE_EVENTS = new Set(["queued", "sent", "unsent"]);
 const SHOWN_MESSAGES = new Set(["queued", "failed", "returned"]);
 const NOT_HELD = "campfire-claude hält sie nicht mehr";
+const NO_ANSWER = "campfire-claude hat nicht geantwortet";
+const HOLD_MS = 5000;
+const LEFT = new Set(["taken-out", "went"]);
 const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] };
 const LANES = new Set(CAPABILITIES.lanes);
 const userIds = (rows) => new Set(rows.filter((r) => r.kind === "user").map((r) => r.id));
@@ -378,6 +388,7 @@ class Live {
   skipping = false;
   messages = new Map();
   dropped = new Set();
+  leaving = new Map();
   claimed = new Set();
   order = 0;
   unstopped = null;
@@ -447,6 +458,30 @@ class Live {
     return true;
   }
 
+  leave(id, verb) {
+    if (this.leaving.get(id)?.late === false) return null;
+    const entry = { verb, late: false };
+    entry.done = new Promise((answer) => (entry.answer = answer));
+    this.leaving.set(id, entry);
+    return entry;
+  }
+
+  left(e) {
+    const entry = this.leaving.get(e.id);
+    const message = this.messages.get(e.id);
+    this.leaving.delete(e.id);
+    if (e.type === "went") {
+      if (message?.state === "queued") Object.assign(message, { state: "sent", order: ++this.order });
+      return entry?.late ? undefined : entry?.answer({ went: true });
+    }
+    if (message?.state === "queued" && entry?.late && entry.verb === "take-back") message.state = "returned";
+    else if (message?.state === "queued") {
+      this.messages.delete(e.id);
+      this.dropped.add(e.id);
+    }
+    if (entry && !entry.late) entry.answer({});
+  }
+
   takeOut(id) {
     const state = this.messages.get(id)?.state;
     if (!SHOWN_MESSAGES.has(state)) return null;
@@ -499,6 +534,7 @@ class Live {
       return;
     }
     if (MESSAGE_EVENTS.has(e?.type) && isText(e.id)) return this.told(e, rows);
+    if (LEFT.has(e?.type) && isText(e.id)) return this.left(e);
     if (e?.type === "unstopped") {
       if (this.status !== "idle") this.unstopped = isText(e.reason) ? e.reason : "";
       return;
@@ -652,9 +688,23 @@ function serve(transcript, token) {
   };
   const takeOut = (verb) => async (body) => {
     const { id } = askedOf(body);
-    const was = live.takeOut(id);
-    if (was === null) throw refused(409, `no queued, failed or returned message ${id}`);
-    if (was === "queued") tell(verb, { id });
+    const state = live.messages.get(id)?.state;
+    if (state === "sending" || state === "sent") return { went: true };
+    if (state !== "queued") {
+      if (live.takeOut(id) === null) throw refused(409, `no queued, failed or returned message ${id}`);
+      return {};
+    }
+    const entry = live.leave(id, verb);
+    if (!entry) throw refused(409, `message ${id} is being taken out already`);
+    tell(verb, { id });
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        entry.late = true;
+        reject(refused(504, NO_ANSWER));
+      }, HOLD_MS);
+    });
+    return { later: Promise.race([entry.done, late]).finally(() => clearTimeout(timer)) };
   };
 
   return createServer((req, res) => {
@@ -679,7 +729,12 @@ function serve(transcript, token) {
       const version = /^\d+$/.test(url.searchParams.get("version") ?? "") ? Number(url.searchParams.get("version")) : null;
       return void inTurn(() => conversation(version).then((body) => answer(200, body), failed));
     }
-    const posted = (work) => void readBody(req).then((body) => inTurn(() => work(body).then(() => answer(200, {}), failed)), failed);
+    // A take-out's answer waits outside the turn for the report that settles it.
+    const posted = (work) =>
+      void readBody(req)
+        .then((body) => inTurn(() => work(body)))
+        .then((done) => done?.later ?? done ?? {})
+        .then((body) => answer(200, body), failed);
     if (asked("/live", "POST")) return posted(report);
     if (asked("/send", "POST")) return posted(send);
     if (asked("/take-back", "POST")) return posted(takeOut("take-back"));

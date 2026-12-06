@@ -59,13 +59,17 @@ function parseConversation(text, asked) {
   };
 }
 
-function helperError(body) {
+function jsonOf(body) {
   try {
-    const error = JSON.parse(body)?.error;
-    return typeof error === "string" ? error.trim() : "";
+    return JSON.parse(body);
   } catch {
-    return "";
+    return null;
   }
+}
+
+function helperError(body) {
+  const error = jsonOf(body)?.error;
+  return typeof error === "string" ? error.trim() : "";
 }
 
 const helperFailure = (status, body) => helperError(body) || `der Helper-Prozess antwortete mit ${status}`;
@@ -74,7 +78,8 @@ export async function tellHelper(address, verb, body) {
   const [, origin, token] = HELPER_ADDRESS.exec(address);
   try {
     const response = await fetch(`${origin}/${verb}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
-    return response.ok ? { ok: true } : { ok: false, reason: helperFailure(response.status, await response.text()) };
+    const said = await response.text();
+    return response.ok ? { ok: true, went: jsonOf(said)?.went === true } : { ok: false, reason: helperFailure(response.status, said) };
   } catch (e) {
     return { ok: false, reason: e.message };
   }

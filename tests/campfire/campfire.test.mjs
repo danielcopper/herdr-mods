@@ -1757,6 +1757,19 @@ test("Ctrl+Enter in an empty field sends the queued messages now, together, once
   assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/discard", undefined, undefined], ["/stop", undefined, undefined], ["/send", WAITING_MESSAGE.text, "queue"]]);
 });
 
+test("Ctrl+Enter leaves out of what it sends a queued message the session took before campfire-claude could take it out", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/discard", ok(JSON.stringify({ went: true })));
+  await answerAt(host, "/stop");
+  const [path, body] = posted(host).at(-1);
+  assert.deepEqual([path, body.text, body.lane], ["/send", SENT_MESSAGE.text, "queue"]);
+});
+
 test("a stop for Ctrl+Enter the helper process refuses is named above the field, and the field's text still goes to the queue lane", async () => {
   const { view, cx, host } = await liveChat();
   host.field.type(SENT_MESSAGE.text, cx);
@@ -1950,6 +1963,23 @@ test('"Zurück ins Feld" takes a queued or failed message out of what campfire-c
   await answerAt(host, "/discard");
   assert.equal(byId(view.render(), `campfire-message-${other.id}`), null);
   assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+});
+
+test('"Zurück ins Feld" for a waiting message the session took meanwhile puts nothing back into the field: the chat says it went, and shows it as sent, once', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const { id } = WAITING_MESSAGE;
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type("Angefangen", cx);
+  click(view, cx, `campfire-message-${id}-take-back`);
+  await settle();
+  await answerAt(host, "/take-back", ok(JSON.stringify({ went: true })));
+  assert.equal(host.field.value(), "Angefangen");
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Die Nachricht war schon an Claude Code gegangen.");
+  await polled(live, withId(SENT_MESSAGES.served.steered, WAITING_MESSAGE.id, id));
+  assert.equal(byId(view.render(), `campfire-message-${id}`), null);
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+  assert.deepEqual(posted(host).map(([path]) => path), ["/take-back"]);
 });
 
 test('a message whose sending failed in the chat goes back into the field with "Zurück ins Feld", or is dropped with "Verwerfen", without asking the helper process', async () => {

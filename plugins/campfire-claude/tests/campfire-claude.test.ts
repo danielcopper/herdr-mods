@@ -837,7 +837,7 @@ const told = (engine: Engine, line: string): Promise<void> => {
   ;(engine as Engine & { feed: Feed }).feed.write(`${line}\n`)
   return engine.settle()
 }
-const aboutMessages = (posted: Posted[]): Record<string, unknown>[] => reported(posted).filter((e) => ['queued', 'sent', 'unsent'].includes(String(e.type)))
+const aboutMessages = (posted: Posted[]): Record<string, unknown>[] => reported(posted).filter((e) => ['queued', 'sent', 'unsent', 'taken-out', 'went'].includes(String(e.type)))
 // A prompt.submit hook sees no `wait` of the mod's: the engine reads it once, and the hook's `wait` is the person's own flag.
 const byChat = (text: string): Record<string, unknown> => ({ text, origin: { kind: 'plugin', name: 'campfire-claude', asUser: true } })
 
@@ -981,15 +981,43 @@ test('a branch of the conversation takes the messages the mod holds out of its q
   expect(hellos.at(-1)).toEqual({ type: 'hello', state: 'idle', returned: [waiting] })
 })
 
-test('a queued message the chat takes back or discards leaves the queue, and never goes to the session', async ($, on) => {
+test('a queued message the chat takes back or discards leaves the queue, which the mod reports, and never goes to the session', async ($, on) => {
   const { waiting, sent } = SENT_MESSAGES
+  const { takeBack } = SENT_MESSAGES.steps
   const engine = await chatting($, on, { status: { now: 'busy' } })
   for (const message of [waiting, sent]) await told(engine, `campfire-helper: send ${JSON.stringify({ ...message, lane: 'queue' })}`)
-  await told(engine, `campfire-helper: take-back ${JSON.stringify({ id: waiting.id })}`)
+  await told(engine, takeBack.command)
   await told(engine, `campfire-helper: discard ${JSON.stringify({ id: sent.id })}`)
   await $.session.state({ status: 'idle' })
   await engine.settle()
   expect(engine.submitted).toEqual([])
+  expect(aboutMessages(engine.posted)).toEqual([{ type: 'queued', id: waiting.id }, { type: 'queued', id: sent.id }, ...takeBack.reported, { type: 'taken-out', id: sent.id }])
+})
+
+test('a take-back of a queued message the session took before the mod read it is reported as gone: the message goes to the session once and to no queue again', async ($, on) => {
+  const { queue, steer, takeBack } = SENT_MESSAGES.steps
+  const engine = await chatting($, on, { status: { now: 'busy' } })
+  await told(engine, queue.command)
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  await told(engine, takeBack.command)
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([steer.submitted.text])
+  expect(aboutMessages(engine.posted)).toEqual([...queue.reported, ...steer.reported, ...takeBack.went])
+})
+
+test('what a failed report said of a take-out comes again after the next hello', async ($, on) => {
+  const { queue, takeBack } = SENT_MESSAGES.steps
+  let down = false
+  const engine = await chatting($, on, { time: undefined, status: { now: 'busy' }, fetched: () => (down ? DOWN : UP) })
+  await told(engine, queue.command)
+  down = true
+  await told(engine, takeBack.command)
+  down = false
+  await engine.clock!.advance(5000)
+  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'busy' }, ...takeBack.reported])
 })
 
 test('a message the mod has taken goes to the session once, however often the chat sends it; one the session refused may go again', async ($, on) => {

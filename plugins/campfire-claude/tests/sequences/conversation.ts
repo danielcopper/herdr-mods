@@ -32,7 +32,9 @@
 // lines with quotes and special characters.
 // Each step has the chat's request to the helper process (`asked`: its path
 // and body), the line the helper writes for it on stdout, what the mod then
-// submits to the session or aborts, and what it reports; `session` is the
+// submits to the session or aborts, and what it reports (for `takeBack`,
+// `waiting` taken back: `reported` where the mod takes it out of its queue,
+// `went` where the session had taken it); `session` is the
 // session file once each message is saved, in the shapes Claude Code 2.1.337
 // writes, and `served` what the helper serves the chat after each step,
 // and once the session file holds the message.
@@ -332,6 +334,12 @@ export const SENT_MESSAGES = {
       command: "campfire-helper: stop {}",
       aborted: { turnId: TURN },
       reported: [{ type: "end", turn: TURN, at: 7000 }, { type: "state", state: "idle" }],
+    },
+    takeBack: {
+      asked: { path: "/take-back", body: { id: WAITING_ID } },
+      command: `campfire-helper: take-back ${JSON.stringify({ id: WAITING_ID })}`,
+      reported: [{ type: "taken-out", id: WAITING_ID }],
+      went: [{ type: "went", id: WAITING_ID }],
     },
     send: {
       asked: { path: "/send", body: { id: SENT_ID, text: SENT, lane: "steer" } },

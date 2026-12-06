@@ -74,13 +74,17 @@ function parseConversation(text, asked) {
   };
 }
 
-function helperError(body) {
+function jsonOf(body) {
   try {
-    const error = JSON.parse(body)?.error;
-    return typeof error === "string" ? error.trim() : "";
+    return JSON.parse(body);
   } catch {
-    return "";
+    return null;
   }
+}
+
+function helperError(body) {
+  const error = jsonOf(body)?.error;
+  return typeof error === "string" ? error.trim() : "";
 }
 
 const helperFailure = (status, body) => helperError(body) || `der Helper-Prozess antwortete mit ${status}`;
@@ -89,7 +93,8 @@ export async function tellHelper(address, verb, body) {
   const [, origin, token] = HELPER_ADDRESS.exec(address);
   try {
     const response = await fetch(`${origin}/${verb}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
-    return response.ok ? { ok: true } : { ok: false, reason: helperFailure(response.status, await response.text()) };
+    const said = await response.text();
+    return response.ok ? { ok: true, went: jsonOf(said)?.went === true } : { ok: false, reason: helperFailure(response.status, said) };
   } catch (e) {
     return { ok: false, reason: e.message };
   }
@@ -209,6 +214,7 @@ export const FIELD_TEXT = {
   notConnected: "campfire-claude meldet sich nicht",
   notSentNow: (reason) => `Nicht jetzt gesendet: ${reason}`,
   notTakenOut: (reason) => `Nicht aus der Warteschlange genommen: ${reason}`,
+  went: "Die Nachricht war schon an Claude Code gegangen.",
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
   rebound: REBOUND,
   notBound: (reason) => `Enter, Strg+X Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
@@ -336,7 +342,7 @@ export class Field {
       const texts = [];
       for (const m of queued) {
         const told = await this.chat.tell(VERBS.discard, { id: m.id });
-        if (told.ok) {
+        if (told.ok && !told.went) {
           this.gone.add(m.id);
           texts.push(m.text);
         }
@@ -374,12 +380,14 @@ export class Field {
     }
     cx.spawn(async (cx) => {
       const told = await this.chat.tell(verb, { id: m.id });
-      if (told.ok) {
+      if (!told.ok) this.problem = FIELD_TEXT.notTakenOut(told.reason);
+      else if (told.went) this.problem = FIELD_TEXT.went;
+      else {
         this.gone.add(m.id);
         this.outbox = this.outbox.filter((o) => o.id !== m.id);
         if (back) this.putBack([m.text]);
         this.problem = "";
-      } else this.problem = FIELD_TEXT.notTakenOut(told.reason);
+      }
       this.chat.told(cx);
     });
   }
