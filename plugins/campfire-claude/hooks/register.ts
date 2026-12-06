@@ -167,13 +167,15 @@ function commanded($: EngineInterface, verb: string, json: string): void {
   if (typeof asked.text === 'string' && LANES.has(asked.lane as string)) take($, { id: asked.id, text: asked.text }, asked.lane as Lane)
 }
 
+const idle = (): boolean => status === 'idle' && !submitting
+
 // A message goes to the session once; a queued one sent to the steer lane leaves the queue, and a failed one may come again.
 function take($: EngineInterface, message: ChatMessage, lane: Lane): void {
   const held = lane === 'steer' ? takeOut(message.id) : null
   if (!held && taken.has(message.id)) return
   taken.add(message.id)
-  if (lane === 'steer') return void submit($, held ?? message, status === 'idle' && !submitting)
-  if (status === 'idle' && !submitting && !queued.length) return void submit($, message, true)
+  if (lane === 'steer') return void submit($, held ?? message, idle())
+  if (idle() && !queued.length) return void submit($, message, true)
   queued.push(message)
   report($, { type: 'queued', id: message.id })
 }
@@ -189,7 +191,7 @@ function returnQueued(): void {
 }
 
 function drain($: EngineInterface): void {
-  if (status === 'idle' && !submitting && queued.length) void submit($, queued.shift()!, true)
+  if (idle() && queued.length) void submit($, queued.shift()!, true)
 }
 
 export const submitArgs = (message: ChatMessage, wait: boolean): PromptSubmitArgs => ({ text: message.text, asUser: true, ...(wait ? {} : { wait: false }) })
