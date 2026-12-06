@@ -91,9 +91,9 @@ _Avoid_: now, later, follow-up
 
 **Queued message** ("Wartet"):\
 A message sent from the text field to the queue lane, which campfire-claude holds until the session is idle; it stands
-above the text field with "Jetzt senden" (to the steer lane), "Zurück ins Feld" and "Verwerfen", which take it out only
-once campfire-claude has taken it out of its queue (one the session took meanwhile went, and is not put back). When the
-terminal's conversation changes, it goes to neither conversation but back into the text field.\
+above the text field with "Jetzt senden" (to the steer lane), "Zurück ins Feld" and "Verwerfen"; the last two take it
+out only once campfire-claude has taken it out of its queue (one the session took meanwhile went, and is not put back).
+When the terminal's conversation changes, it goes to neither conversation but back into the text field.\
 _Avoid_: pending message, draft
 
 **Capabilities**:\
