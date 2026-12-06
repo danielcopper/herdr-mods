@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0 (2026-12-06)
+
+
+### Features
+
+* **campfire:** show a session's saved conversation in a chat pane ([#83](https://github.com/danielcopper/herdr-mods/issues/83)) ([db12eba](https://github.com/danielcopper/herdr-mods/commit/db12eba35827e49d591f5c3871e6daa70002331f)), closes [#49](https://github.com/danielcopper/herdr-mods/issues/49)
+* **campfire:** show text and thinking while they are written ([#89](https://github.com/danielcopper/herdr-mods/issues/89)) ([f6e074c](https://github.com/danielcopper/herdr-mods/commit/f6e074cc9f3474b6e465c8062ddfa9d82e80af92)), closes [#50](https://github.com/danielcopper/herdr-mods/issues/50)
+* **campfire:** swap chat and terminal in place as a hidden pair ([#98](https://github.com/danielcopper/herdr-mods/issues/98)) ([5cf63e1](https://github.com/danielcopper/herdr-mods/commit/5cf63e1dbc219d836cdcfc611c851fa75840a916)), closes [#59](https://github.com/danielcopper/herdr-mods/issues/59)
