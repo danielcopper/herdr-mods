@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine as Kit, MockClock } from 'claude-code/testing'
 import { LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES } from './sequences/conversation'
+import { submitArgs } from '../hooks/register'
 
 const TRANSCRIPT = '/home/sample-user/.claude/projects/-home-sample-user-Repos-tender/0b6c1f2e.jsonl'
 const SESSION_ENV = { CLAUDE_PID: '4242', CLAUDE_CODE_SESSION_ID: '0b6c1f2e' }
@@ -59,7 +60,9 @@ type Engine = {
 // passes on sets it), its transcript at `transcript.path`, `hookEnv`
 // answering for the environment of a hook's process, spawns that go as
 // `child` says, and the requests the mod sends (`posted`, each answered as
-// `fetched` says). Its clock is the kit's mocked one, or with `time` that
+// `fetched` says), and the prompts it is given and the turns it is asked to
+// stop (`submitted`, each answered as `entered` says, and `aborted`, as
+// `abort` says). Its clock is the kit's mocked one, or with `time` that
 // time, which the test moves (the kit settles a running child's session only
 // after a second), and which refuses to answer while `time.fails`.
 type Options = {
@@ -71,6 +74,7 @@ type Options = {
   labels?: Record<string, string>
   runs?: (argv: readonly string[]) => Ran | undefined
   entered?: (text: string) => unknown
+  abort?: () => unknown
 }
 function session(
   on: On,
@@ -84,6 +88,7 @@ function session(
     labels = {},
     runs = () => undefined,
     entered = (text) => ({ text }),
+    abort = () => ({ value: undefined }),
   }: Options = {},
 ): Engine {
   const spawned: Spawned[] = []
@@ -123,7 +128,7 @@ function session(
     submitted.push(e)
     return entered(e.text) as never
   })
-  on('turn.abort', (_$, e) => (aborted.push(e), { value: undefined }) as never)
+  on('turn.abort', (_$, e) => (aborted.push(e), abort()) as never)
   on('turn.complete', () => ({ text: '' }))
   on('process.hookEnv', () => hookEnv() as never)
   on('process.run', (_$, e) => {
@@ -924,4 +929,49 @@ test('messages the mod holds when a new helper process names itself come with it
   await engine.settle()
   const toNew = engine.posted.filter((p) => p.url === 'http://127.0.0.1:43124/live')
   expect(toNew[0]?.events[0]).toEqual({ type: 'hello', state: 'busy', queued: [waiting] })
+})
+
+test('a message goes to the session to wait until it is idle, or, sent now, into the running answer', () => {
+  const { steps, waiting, sent } = SENT_MESSAGES
+  expect(submitArgs(sent, true)).toEqual(steps.send.submitted)
+  expect(submitArgs(waiting, false)).toEqual(steps.now.submitted)
+})
+
+test("a message the chat sends after one went to the idle session waits in the mod until the session says it is idle again", async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  const engine = await chatting($, on)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  const texts = (): unknown[] => engine.submitted.map((e) => (e as { text: string }).text)
+  expect(texts()).toEqual([sent.text])
+  expect(aboutMessages(engine.posted)).toEqual([{ type: 'sent', id: sent.id }, { type: 'queued', id: waiting.id }])
+  await $.session.state({ status: 'busy' })
+  await engine.settle()
+  expect(texts()).toEqual([sent.text])
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(texts()).toEqual([sent.text, waiting.text])
+})
+
+test('a stop from the chat that stops nothing is reported with its reason: where no answer of the conversation runs, and where the session refuses it', async ($, on) => {
+  const { stop } = SENT_MESSAGES.steps
+  const engine = await chatting($, on, { abort: () => ({ deny: 'the turn is not running' }) })
+  await told(engine, stop.command)
+  await $.turn.start({ text: 'Und für Minuten?', turnId: LIVE_ANSWER.turn })
+  await told(engine, stop.command)
+  const unstopped = reported(engine.posted).filter((e) => e.type === 'unstopped')
+  expect(unstopped.length).toBe(2)
+  expect(unstopped[0]).toEqual({ type: 'unstopped', reason: 'campfire-claude kennt die laufende Antwort nicht' })
+  expect(String(unstopped[1]?.reason).endsWith('the turn is not running')).toBe(true)
+})
+
+test('what a report that failed said of the chat\'s messages comes again after the next hello', async ($, on) => {
+  const { sent } = SENT_MESSAGES
+  let down = false
+  const engine = await chatting($, on, { time: undefined, fetched: () => (down ? DOWN : UP), entered: () => ({ drop: 'a hook refused it' }) })
+  down = true
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  down = false
+  await engine.clock!.advance(5000)
+  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle' }, { type: 'unsent', id: sent.id, reason: 'a hook refused it' }])
 })

@@ -343,8 +343,8 @@ test("a built-in command saved as the person's row without an origin is served a
   });
   const address = await addressOf(helper);
   assert.deepEqual(get(address).body.rows, [
-    { id: "l1", kind: "user", text: "/clear" },
-    { id: "l3", kind: "user", text: "/compact" },
+    { id: "l1", kind: "user", text: "/clear", command: true },
+    { id: "l3", kind: "user", text: "/compact", command: true },
     { id: "l4", kind: "output", text: "Compacted (ctrl+o to see full summary)" },
   ]);
 });
@@ -362,7 +362,7 @@ test("a built-in command's output keeps its line breaks, as Markdown hard breaks
   });
   const address = await addressOf(helper);
   assert.deepEqual(get(address).body.rows, [
-    { id: "l1", kind: "user", text: "/compact" },
+    { id: "l1", kind: "user", text: "/compact", command: true },
     { id: "l2", kind: "output", text: "Compacted (ctrl+o to see full summary)  \nPreCompact [command hook] completed successfully\n\nDone." },
     ...SAVED_CONVERSATION.conversation.rows.filter((row) => ["k1", "k3"].includes(row.id)),
   ]);
@@ -387,11 +387,11 @@ test("a shell command the person ran with ! is served as its bubble, ! <command>
   });
   const address = await addressOf(helper);
   assert.deepEqual(get(address).body.rows, [
-    { id: "s1", kind: "user", text: "! git status --short\n  && git diff --stat" },
+    { id: "s1", kind: "user", text: "! git status --short\n  && git diff --stat", command: true },
     { id: "s2", kind: "output", text: "```\nfatal: not a git repository\n```" },
-    { id: "s3", kind: "user", text: "! touch notes.md" },
+    { id: "s3", kind: "user", text: "! touch notes.md", command: true },
     { id: "s4", kind: "output", text: "```\n(Bash completed with no output)\n```" },
-    { id: "s5", kind: "user", text: "! cat README.md" },
+    { id: "s5", kind: "user", text: "! cat README.md", command: true },
     { id: "s6", kind: "output", text: "````\nExample\n```js\n  run()\n```\nwarning: ``` in a quote\n````" },
     { id: "s7", kind: "output", text: "```\nCommand timed out\n```" },
   ]);
@@ -680,4 +680,58 @@ test("a plugin's prompt the session saved as the person's own words, and one tha
     { id: "q1", kind: "user", text: SENT_MESSAGES.waiting.text },
     { id: "u4", kind: "user", text: SENT_MESSAGES.sent.text },
   ]);
+});
+
+test("a message whose text the session file already holds is served as the person's row until the file holds it again", async () => {
+  const [, first] = SAVED_CONVERSATION.session;
+  const again = { id: "m-again", text: first.message.content };
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "idle" }]);
+  ask(address, { path: "/send", body: again });
+  report(address, [{ type: "sent", id: again.id }]);
+  assert.deepEqual(get(address).body.live.rows, [{ id: again.id, kind: "user", text: again.text }]);
+});
+
+test("a message with a line or paragraph separator reaches the mod as one line its pattern reads, the text unchanged", async () => {
+  const text = `Erste${String.fromCodePoint(0x2028)}Zweite${String.fromCodePoint(0x2029)}Dritte`;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  ask(address, { path: "/send", body: { id: "m-lines", text } });
+  await until("the command on stdout", () => commandsOf(helper).length === 1);
+  const [, verb, json] = /^campfire-helper: (send|now|stop) (\{.*\})$/.exec(commandsOf(helper)[0]) ?? [];
+  assert.equal(verb, "send");
+  assert.deepEqual(JSON.parse(json), { id: "m-lines", text, now: false });
+});
+
+test("the mod's hello names the messages it holds: one the helper process served as sending is queued, and a queued one it no longer holds has failed unless a report after the hello says it went", async () => {
+  const { waiting, sent } = SENT_MESSAGES;
+  const gone = { id: "m-gone", text: "Weg." };
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "busy" }]);
+  for (const message of [waiting, sent, gone]) ask(address, { path: "/send", body: message });
+  report(address, [{ type: "queued", id: sent.id }, { type: "queued", id: gone.id }]);
+  report(address, [{ type: "hello", state: "busy", queued: [waiting] }, { type: "sent", id: sent.id }]);
+  assert.deepEqual(get(address).body.live, {
+    connected: true,
+    state: "busy",
+    rows: [{ id: sent.id, kind: "user", text: sent.text }],
+    messages: [{ ...waiting, state: "queued" }, { ...gone, state: "failed", reason: "campfire-claude hält sie nicht mehr" }],
+  });
+});
+
+test("a stop the mod could not carry out is served with its reason until the next stop is asked for or a turn ends", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "busy" }, { type: "turn", turn: "t1", at: 0 }]);
+  ask(address, { path: "/stop", body: {} });
+  report(address, [{ type: "unstopped", reason: "campfire-claude kennt die laufende Antwort nicht" }]);
+  assert.equal(get(address).body.live.unstopped, "campfire-claude kennt die laufende Antwort nicht");
+  ask(address, { path: "/stop", body: {} });
+  assert.equal(get(address).body.live.unstopped, undefined);
+  report(address, [{ type: "unstopped", reason: "turn t1 is not running" }]);
+  assert.equal(get(address).body.live.unstopped, "turn t1 is not running");
+  report(address, [{ type: "end", turn: "t1", at: 1000 }]);
+  assert.equal(get(address).body.live.unstopped, undefined);
 });

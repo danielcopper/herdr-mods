@@ -15,12 +15,13 @@
 // { id }, a queued message to send into the running answer; POST /stop {},
 // to stop the running answer. The helper hands each to the Claude Code mod
 // as a line on stdout, "campfire-helper: <send|now|stop> <JSON>", and
-// answers 409 { error } for an id it already has or holds no queued message
-// of.
+// answers 409 { error } for an id it holds a message of that has not failed,
+// or, for /now, an id it holds no queued message of.
 //
-// GET /conversation answers { version, rows: [{ id, kind, text }], live:
-// { connected, state, rows } }. rows: kind "user" for a message the person
-// typed or a command they ran, "answer" for an answer's text, "output" for
+// GET /conversation answers { version, rows: [{ id, kind, text, command? }],
+// live: { connected, state, rows } }. rows: kind "user" for a message the
+// person typed or a command they ran (that one with command: true), "answer"
+// for an answer's text, "output" for
 // what a built-in or shell command wrote, in the order the transcript holds
 // them, and "thinking" (with its length in ms) for a thinking the mod
 // reported, before the answer it led to, or, where no saved answer follows
@@ -34,8 +35,10 @@
 // message the chat sent that the mod is sending or has sent; and, where
 // there are any, messages: [{ id, text, state }], each a message the mod
 // holds until the session is idle ("queued") or could not send ("failed",
-// with its reason). Where it cannot read the transcript, 500 { error }, the
-// error also on stderr.
+// with its reason); and unstopped, the reason the last stop asked for did not
+// stop the running answer, until a turn ends or the next stop is asked for.
+// Where it cannot read the transcript, 500 { error }, the error also on
+// stderr.
 
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
@@ -76,7 +79,7 @@ const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
 
 function commandOf(text) {
   const name = COMMAND_NAME.exec(text)?.[1].trim().replace(/^\//, "");
-  if (!name) return text;
+  if (!name) return null;
   const args = COMMAND_ARGS.exec(text)?.[1].trim();
   return args ? `/${name} ${args}` : `/${name}`;
 }
@@ -184,7 +187,7 @@ function codeBlock(text) {
 // Claude Code saves a `!` command and its output as user rows without an origin.
 function shellRowOf(line, text) {
   const command = SHELL_INPUT.exec(text)?.[1].trim();
-  if (command !== undefined) return command ? { id: line.uuid, kind: "user", text: `! ${command}` } : null;
+  if (command !== undefined) return command ? { id: line.uuid, kind: "user", text: `! ${command}`, command: true } : null;
   const output = SHELL_STREAMS.map((stream) => terminalOf(stream.exec(text)?.[1] ?? ""))
     .filter(Boolean)
     .join("\n");
@@ -201,7 +204,7 @@ function textOf(content) {
 // rows without an origin; an output for the terminal only (isDisplayOnly) is
 // saved again as Markdown in the meta row after it.
 function commandRowOf(line, text, displayOnly) {
-  if (COMMAND.test(text)) return { id: line.uuid, kind: "user", text: commandOf(text) };
+  if (COMMAND.test(text)) return { id: line.uuid, kind: "user", text: commandOf(text) ?? text, command: true };
   const output = outputOf(text);
   if (output === undefined) return null;
   if (line.isDisplayOnly) {
@@ -218,8 +221,9 @@ function userRowOf(line, displayOnly) {
   const text = textOf(line.message?.content);
   if (line.isMeta) return displayOnly.has(line.parentUuid) && text.trim() ? { id: line.uuid, kind: "output", text } : null;
   if (typedBy(line.origin)) {
-    const typed = commandOf(text);
-    return typed.trim() ? { id: line.uuid, kind: "user", text: typed } : null;
+    const command = commandOf(text);
+    if (command) return { id: line.uuid, kind: "user", text: command, command: true };
+    return text.trim() ? { id: line.uuid, kind: "user", text } : null;
   }
   if (line.origin) return null;
   return SHELL.test(text) ? shellRowOf(line, text) : commandRowOf(line, text, displayOnly);
@@ -335,6 +339,7 @@ function savedRows(path) {
 
 const STATES = new Set(["busy", "waiting", "idle"]);
 const MESSAGE_EVENTS = new Set(["queued", "sent", "unsent"]);
+const NOT_HELD = "campfire-claude hält sie nicht mehr";
 const userIds = (rows) => new Set(rows.filter((r) => r.kind === "user").map((r) => r.id));
 const isText = (v) => typeof v === "string";
 const isTime = (v) => Number.isFinite(v);
@@ -359,6 +364,7 @@ class Live {
   messages = new Map();
   claimed = new Set();
   order = 0;
+  unstopped = null;
 
   numbered(seq) {
     if (!Number.isInteger(seq)) return;
@@ -430,18 +436,43 @@ class Live {
     if (e.type === "queued" && message?.state === "sending") message.state = "queued";
     else if (e.type === "sent" && message) Object.assign(message, { state: "sent", order: ++this.order });
     else if (e.type === "unsent" && message) Object.assign(message, { state: "failed", reason: isText(e.reason) ? e.reason : "" });
-    else if (e.type === "held" && isText(e.text) && !message) this.messages.set(e.id, { id: e.id, text: e.text, state: "queued", order: ++this.order, known: userIds(rows) });
+  }
+
+  // The messages the mod holds, as its hello names them: a queued one it no longer holds has failed, unless a report after the hello says otherwise.
+  held(queued, rows) {
+    const held = new Map(queued.filter((m) => isText(m?.id) && isText(m.text)).map((m) => [m.id, m]));
+    for (const message of this.messages.values()) {
+      if (message.state === "queued" && !held.has(message.id)) Object.assign(message, { state: "failed", reason: NOT_HELD });
+    }
+    for (const { id, text } of held.values()) {
+      const message = this.messages.get(id);
+      if (message) {
+        message.state = "queued";
+        delete message.reason;
+      } else this.messages.set(id, { id, text, state: "queued", order: ++this.order, known: userIds(rows) });
+    }
+  }
+
+  stopping() {
+    this.unstopped = null;
   }
 
   take(e, rows) {
     if (e?.type === "hello" || e?.type === "state") {
       if (e.type === "hello") this.connected = true;
       if (STATES.has(e.state)) this.status = e.state;
-      if (e.type === "hello" && Array.isArray(e.queued)) for (const held of e.queued) if (isText(held?.id)) this.told({ type: "held", ...held }, rows);
+      if (e.type === "hello") this.held(Array.isArray(e.queued) ? e.queued : [], rows);
       return;
     }
     if (MESSAGE_EVENTS.has(e?.type) && isText(e.id)) return this.told(e, rows);
-    if (e?.type === "end") for (const message of this.messages.values()) if (message.state === "sent") this.messages.delete(message.id);
+    if (e?.type === "unstopped") {
+      this.unstopped = isText(e.reason) ? e.reason : "";
+      return;
+    }
+    if (e?.type === "end") {
+      this.unstopped = null;
+      for (const message of this.messages.values()) if (message.state === "sent") this.messages.delete(message.id);
+    }
     if (!isText(e?.turn) || !isTime(e.at)) return;
     if (this.skipping && e.type !== "turn") return;
     this.skipping = false;
@@ -496,7 +527,7 @@ class Live {
     const rows = [...blocks, ...sent].sort((a, b) => a.order - b.order).map((r) => r.row);
     const messages = all.filter((m) => m.state === "queued" || m.state === "failed")
       .map(({ id, text, state, reason }) => (state === "failed" ? { id, text, state, reason } : { id, text, state }));
-    return { connected: this.connected, state: this.status, rows, ...(messages.length ? { messages } : {}) };
+    return { connected: this.connected, state: this.status, rows, ...(messages.length ? { messages } : {}), ...(this.unstopped === null ? {} : { unstopped: this.unstopped }) };
   }
 }
 
@@ -538,7 +569,10 @@ function askedOf(body) {
   return asked;
 }
 
-const tell = (command, what) => process.stdout.write(`campfire-helper: ${command} ${JSON.stringify(what)}\n`);
+// JSON leaves U+2028 and U+2029 bare, which the mod's line pattern does not match.
+const LINE_SEPARATORS = /[\u2028\u2029]/g;
+const tell = (command, what) =>
+  process.stdout.write(`campfire-helper: ${command} ${JSON.stringify(what).replace(LINE_SEPARATORS, (c) => `\\u${c.codePointAt(0).toString(16)}`)}\n`);
 
 function serve(transcript, token) {
   const saved = savedRows(transcript);
@@ -611,7 +645,12 @@ function serve(transcript, token) {
     if (asked("/live", "POST")) return posted(report);
     if (asked("/send", "POST")) return posted(send);
     if (asked("/now", "POST")) return posted(sendNow);
-    if (asked("/stop", "POST")) return posted(async () => tell("stop", {}));
+    if (asked("/stop", "POST")) {
+      return posted(async () => {
+        live.stopping();
+        tell("stop", {});
+      });
+    }
     answer(404, { error: "not found" });
   });
 }
