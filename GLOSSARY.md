@@ -76,6 +76,16 @@ _Avoid_: stream, draft
 The line below the newest row with campfire's small fire, while the session is busy.\
 _Avoid_: spinner, loader
 
+**Text field** ("Nachricht an Claude Code"):\
+The field below the conversation that sends a message to the session through the helper process and campfire-claude,
+which submits it as the person's own words; "Senden" beside it, or "Stopp", which ends the running answer.\
+_Avoid_: input, prompt box
+
+**Queued message** ("Wartet"):\
+A message sent from the text field while the session works, which campfire-claude holds until the session is idle; it
+stands above the text field, and "Jetzt senden" sends it into the running answer.\
+_Avoid_: pending message, draft
+
 **campfire's settings file**:\
 `~/.config/herdr-app/campfire/settings.json`, this machine's alone; what it holds: `mods/campfire/RECIPE.md`,
 "Settings".
