@@ -23,6 +23,17 @@
 // TEXTLESS_THINKING, LIVE_ANSWER's turn as Claude Code 2.1.337 reports it
 // without its setting showThinkingSummaries: each thinking's pieces carry the
 // text "", so its `reported` and `served` hold the thinking without text.
+//
+// SENT_MESSAGES, messages written in the chat's text field: `waiting`, sent
+// while LIVE_ANSWER's turn runs, which the Claude Code mod holds until it
+// goes into the running answer; the answer stopped; and `sent`, sent once
+// the session is idle, several lines with quotes and special characters.
+// Each step has the chat's request to the helper process (`asked`: its path
+// and body), the line the helper writes for it on stdout, what the mod then
+// submits to the session or aborts, and what it reports; `session` is the
+// session file once each message is saved, in the shapes Claude Code 2.1.337
+// writes, and `served` what the helper serves the chat after each step,
+// and once the session file holds the message.
 
 const SESSION_ID = "0b6c1f2e-5a4d-4c3b-9e8f-7a6b5c4d3e2f";
 const base = (uuid: string, parentUuid: string | null) => ({
@@ -269,5 +280,67 @@ export const TEXTLESS_THINKING = {
     thinking: servedTextless(LIVE_ANSWER.served.thinking),
     writing: servedTextless(LIVE_ANSWER.served.writing),
     written: servedTextless(LIVE_ANSWER.served.written),
+  },
+};
+
+const WAITING = "Lass die Tests für Sekunden weg.";
+const SENT = 'Bitte prüfe "parseDuration(\'1h\')" in `src/time.js`:\n\n- Stunden & Minuten\n- <90m> ergibt 5400 s \\ 100 %?';
+const WAITING_ID = "m0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+const SENT_ID = "m9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+const BY_CHAT = { kind: "plugin", name: "campfire-claude", asUser: true };
+const steered = {
+  ...base("q1", "a6"), type: "attachment",
+  attachment: { type: "queued_command", prompt: WAITING, source_uuid: "c3", commandMode: "prompt", origin: BY_CHAT, timestamp: "2026-12-01T09:02:00.000Z", sentAs: "system" },
+};
+const stopped = { ...base("i1", "q1"), type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } };
+const submitted = {
+  ...base("u4", "i1"), type: "user", origin: BY_CHAT, promptSource: "system", turnOrigin: "system", queuePriority: "later",
+  message: { role: "user", content: SENT },
+};
+const thinkingNow = LIVE_ANSWER.served.thinking.live.rows;
+const steeredRows = [...askedRows, { id: "q1", kind: "user", text: WAITING }];
+const stoppedRows = [...steeredRows, { id: "thinking-1", kind: "thinking", text: LOOKED, ms: 6000 }];
+
+export const SENT_MESSAGES = {
+  waiting: { id: WAITING_ID, text: WAITING },
+  sent: { id: SENT_ID, text: SENT },
+  reportedBefore: LIVE_ANSWER.reported.slice(0, LIVE_ANSWER.points.thinking),
+  steps: {
+    queue: {
+      asked: { path: "/send", body: { id: WAITING_ID, text: WAITING } },
+      command: `campfire-helper: send ${JSON.stringify({ id: WAITING_ID, text: WAITING, now: false })}`,
+      reported: [{ type: "queued", id: WAITING_ID }],
+    },
+    now: {
+      asked: { path: "/now", body: { id: WAITING_ID } },
+      command: `campfire-helper: now ${JSON.stringify({ id: WAITING_ID })}`,
+      submitted: { text: WAITING, asUser: true, wait: false },
+      reported: [{ type: "sent", id: WAITING_ID }],
+    },
+    stop: {
+      asked: { path: "/stop", body: {} },
+      command: "campfire-helper: stop {}",
+      aborted: { turnId: TURN },
+      reported: [{ type: "end", turn: TURN, at: 7000 }, { type: "state", state: "idle" }],
+    },
+    send: {
+      asked: { path: "/send", body: { id: SENT_ID, text: SENT } },
+      command: `campfire-helper: send ${JSON.stringify({ id: SENT_ID, text: SENT, now: false })}`,
+      submitted: { text: SENT, asUser: true },
+      reported: [{ type: "sent", id: SENT_ID }],
+    },
+  },
+  session: {
+    steered: [...asked, steered],
+    sent: [...asked, steered, stopped, submitted],
+  },
+  served: {
+    sending: { version: 1, rows: askedRows, live: { connected: true, state: "busy", rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
+    queued: { version: 1, rows: askedRows, live: { connected: true, state: "busy", rows: thinkingNow, messages: [{ id: WAITING_ID, text: WAITING, state: "queued" }] } },
+    steered: { version: 1, rows: askedRows, live: { connected: true, state: "busy", rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
+    steeredSaved: { version: 2, rows: steeredRows, live: { connected: true, state: "busy", rows: thinkingNow } },
+    stopped: { version: 3, rows: stoppedRows, live: { connected: true, state: "idle", rows: [] } },
+    sent: { version: 3, rows: stoppedRows, live: { connected: true, state: "idle", rows: [{ id: SENT_ID, kind: "user", text: SENT }] } },
+    sentSaved: { version: 4, rows: [...stoppedRows, { id: "u4", kind: "user", text: SENT }], live: { connected: true, state: "idle", rows: [] } },
   },
 };

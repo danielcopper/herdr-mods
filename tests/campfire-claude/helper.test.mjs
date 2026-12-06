@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HELPER = join(repo, "plugins/campfire-claude/helper/campfire-helper.mjs");
@@ -577,4 +577,107 @@ test("where it cannot read the session file, the helper process answers its erro
   assert.equal(status, 500);
   assert.match(body.error, /^EISDIR: /);
   await until("the error on stderr", () => helper.stderr().includes(`campfire-helper: ${body.error}\n`));
+});
+
+// The chat's request of a step of SENT_MESSAGES.
+const ask = (address, { path, body }) => get(address, { path, body: JSON.stringify(body) });
+const commandsOf = (helper) => helper.stdout().split("\n").filter((l) => l && !l.startsWith("campfire-helper: serving "));
+
+test("a message the chat sends goes to the Claude Code mod as a line on stdout and shows as the person's row; one the mod holds shows as queued until it goes into the running answer, and leaves the live rows once the session file holds it; a stop goes to the mod too", async () => {
+  const { steps, served, session, reportedBefore } = SENT_MESSAGES;
+  const helper = startHelper({ lines: LIVE_ANSWER.session.asked });
+  const address = await addressOf(helper);
+  report(address, reportedBefore);
+  assert.deepEqual(ask(address, steps.queue.asked), { status: 200, body: {} });
+  assert.deepEqual(get(address), { status: 200, body: served.sending });
+  report(address, steps.queue.reported);
+  assert.deepEqual(get(address), { status: 200, body: served.queued });
+  assert.deepEqual(ask(address, steps.now.asked), { status: 200, body: {} });
+  report(address, steps.now.reported);
+  assert.deepEqual(get(address), { status: 200, body: served.steered });
+  helper.write(session.steered);
+  assert.deepEqual(get(address), { status: 200, body: served.steeredSaved });
+  assert.deepEqual(ask(address, steps.stop.asked), { status: 200, body: {} });
+  report(address, steps.stop.reported);
+  assert.deepEqual(get(address), { status: 200, body: served.stopped });
+  assert.deepEqual(ask(address, steps.send.asked), { status: 200, body: {} });
+  report(address, steps.send.reported);
+  assert.deepEqual(get(address), { status: 200, body: served.sent });
+  helper.write(session.sent);
+  assert.deepEqual(get(address), { status: 200, body: served.sentSaved });
+  await until("the commands on stdout", () => commandsOf(helper).length === 4, 10000, () => `; stdout: ${helper.stdout()}`);
+  assert.deepEqual(commandsOf(helper), [steps.queue.command, steps.now.command, steps.stop.command, steps.send.command]);
+});
+
+test("the helper process takes a message only with its token, an id and some text, and each id once; it sends into the running answer only a message the mod holds", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  const sent = JSON.stringify(waiting);
+  assert.deepEqual(get(address, { path: "/send", body: sent, token: null }), { status: 404, body: { error: "not found" } });
+  assert.deepEqual(get(address, { path: "/send", body: "{" }), { status: 400, body: { error: "no message id" } });
+  assert.deepEqual(ask(address, { path: "/send", body: { id: "m 1", text: "Hallo" } }), { status: 400, body: { error: "no message id" } });
+  assert.deepEqual(ask(address, { path: "/send", body: { id: waiting.id, text: " \n " } }), { status: 400, body: { error: "no text in the message" } });
+  assert.deepEqual(ask(address, { path: "/now", body: { id: waiting.id } }), { status: 409, body: { error: `no queued message ${waiting.id}` } });
+  assert.deepEqual(ask(address, { path: "/send", body: waiting }), { status: 200, body: {} });
+  assert.deepEqual(ask(address, { path: "/send", body: waiting }), { status: 409, body: { error: `message ${waiting.id} is sent already` } });
+  assert.deepEqual(ask(address, { path: "/now", body: { id: waiting.id } }), { status: 409, body: { error: `no queued message ${waiting.id}` } });
+  await until("the command on stdout", () => commandsOf(helper).length === 1);
+  assert.deepEqual(commandsOf(helper), [`campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`]);
+});
+
+test("a message sent with now goes to the mod with now, for it to go into the running answer", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  ask(address, { path: "/send", body: { ...waiting, now: true } });
+  await until("the command on stdout", () => commandsOf(helper).length === 1);
+  assert.deepEqual(commandsOf(helper), [`campfire-helper: send ${JSON.stringify({ ...waiting, now: true })}`]);
+});
+
+test("a message the mod could not send is served as failed with its reason, and may be sent again", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "idle" }]);
+  ask(address, { path: "/send", body: waiting });
+  report(address, [{ type: "unsent", id: waiting.id, reason: "a hook refused it" }]);
+  assert.deepEqual(get(address).body.live, { connected: true, state: "idle", rows: [], messages: [{ ...waiting, state: "failed", reason: "a hook refused it" }] });
+  assert.deepEqual(ask(address, { path: "/send", body: waiting }), { status: 200, body: {} });
+  assert.deepEqual(get(address).body.live, { connected: true, state: "idle", rows: [{ id: waiting.id, kind: "user", text: waiting.text }] });
+});
+
+test("a message the mod has sent leaves the live rows when a turn ends, where the session file holds no row of its text", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "idle" }]);
+  ask(address, { path: "/send", body: waiting });
+  report(address, [{ type: "sent", id: waiting.id }, { type: "turn", turn: "t1", at: 0 }]);
+  assert.deepEqual(get(address).body.live.rows, [{ id: waiting.id, kind: "user", text: waiting.text }]);
+  report(address, [{ type: "end", turn: "t1", at: 1000 }]);
+  assert.deepEqual(get(address).body.live.rows, []);
+});
+
+test("messages the mod holds when the helper process starts come with its hello, and are served as queued", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "busy", queued: [waiting] }]);
+  assert.deepEqual(get(address).body.live, { connected: true, state: "busy", rows: [], messages: [{ ...waiting, state: "queued" }] });
+  assert.deepEqual(ask(address, { path: "/now", body: { id: waiting.id } }), { status: 200, body: {} });
+});
+
+test("a plugin's prompt the session saved as the person's own words, and one that went into a running answer, are served as the person's rows; a plugin's prompt in its own words is not", async () => {
+  const [, first] = SAVED_CONVERSATION.session;
+  const steered = SENT_MESSAGES.session.steered.at(-1);
+  const byPlugin = { kind: "plugin", name: "sample-plugin" };
+  const own = { ...first, uuid: "p1", origin: byPlugin, message: { role: "user", content: "Ein Plugin spricht." } };
+  const ownIn = { ...steered, uuid: "p2", attachment: { ...steered.attachment, origin: byPlugin } };
+  const helper = startHelper({ lines: [...SENT_MESSAGES.session.sent.slice(-3), own, ownIn] });
+  const address = await addressOf(helper);
+  assert.deepEqual(get(address).body.rows, [
+    { id: "q1", kind: "user", text: SENT_MESSAGES.waiting.text },
+    { id: "u4", kind: "user", text: SENT_MESSAGES.sent.text },
+  ]);
 });
