@@ -10,11 +10,13 @@ let servedTranscript: string | null = null
 // that failed, the next starts with the session's state anew, the messages
 // the mod holds, and what the failed one said of the chat's messages.
 type ChatMessage = { id: string; text: string }
-type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[] }
+type Lane = 'steer' | 'queue'
+type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[]; returned?: ChatMessage[] }
 const MESSAGE_EVENTS = new Set(['queued', 'sent', 'unsent'])
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
-const COMMAND = /^campfire-helper: (send|now|stop) (\{.*\})$/
+const COMMAND = /^campfire-helper: (send|stop|take-back|discard) (\{.*\})$/
+const LANES = new Set(['steer', 'queue'])
 const TOKEN_HEADER = 'x-campfire-token'
 const RETRY_MS = 5000
 const NO_TURN = 'campfire-claude kennt die laufende Antwort nicht'
@@ -22,6 +24,7 @@ const CHAT_MOD = 'campfire'
 const CHAT_LABEL = 'campfire.chat'
 // `other` ends a restart inside the process (as on /tui), and a SIGINT, SIGTERM or SIGHUP: the chat then follows a terminal pane that goes, else shows its terminal once the helper process is gone.
 const KEEPS_CHAT = new Set(['clear', 'resume', 'other'])
+const CHANGES_CONVERSATION = new Set(['clear', 'resume'])
 let reportTo: Helper | null = null
 let pending: Report[] = []
 let sending = false
@@ -33,6 +36,10 @@ let retry: Timer | null = null
 let lastAt = 0
 // The chat's messages wait here, not in the session's own queue, so that one can still go into the running answer.
 let queued: ChatMessage[] = []
+// Taken out of the queue when the terminal's conversation changed, until a helper process has heard of them.
+let returned: ChatMessage[] = []
+const taken = new Set<string>()
+let conversation: string | null = null
 let submitting = false
 let status = 'idle'
 let states = 0
@@ -59,7 +66,13 @@ function send($: EngineInterface, again = false): void {
     .then(() => send($))
 }
 
-const helloOf = (state: string): Report => ({ type: 'hello', state, ...(queued.length ? { queued: queued.map(({ id, text }) => ({ id, text })) } : {}) })
+const listed = (messages: ChatMessage[]): ChatMessage[] => messages.map(({ id, text }) => ({ id, text }))
+const helloOf = (state: string): Report => ({
+  type: 'hello',
+  state,
+  ...(queued.length ? { queued: listed(queued) } : {}),
+  ...(returned.length ? { returned: listed(returned) } : {}),
+})
 
 async function deliver($: EngineInterface, to: Helper): Promise<void> {
   const hello: Report[] = resync ? [helloOf(await stateOf($)), ...unreported] : []
@@ -77,7 +90,13 @@ async function deliver($: EngineInterface, to: Helper): Promise<void> {
   }
   if (to !== reportTo) return
   if (failure !== null) unreported = events.filter((e) => MESSAGE_EVENTS.has(e.type))
+  else heard(events)
   reported($, failure)
+}
+
+function heard(events: Report[]): void {
+  const told = new Set(events.flatMap((e) => e.returned ?? []).map((m) => m.id))
+  if (told.size) returned = returned.filter((m) => !told.has(m.id))
 }
 
 function reported($: EngineInterface, failure: string | null): void {
@@ -134,7 +153,7 @@ async function connect($: EngineInterface, helper: Helper): Promise<void> {
 }
 
 function commanded($: EngineInterface, verb: string, json: string): void {
-  let asked: { id?: unknown; text?: unknown; now?: unknown }
+  let asked: { id?: unknown; text?: unknown; lane?: unknown }
   try {
     asked = JSON.parse(json) as typeof asked
   } catch {
@@ -143,22 +162,29 @@ function commanded($: EngineInterface, verb: string, json: string): void {
   }
   if (verb === 'stop') return void stop($)
   if (typeof asked.id !== 'string') return
-  if (verb === 'now') return sendNow($, asked.id)
-  if (typeof asked.text === 'string') take($, { id: asked.id, text: asked.text }, asked.now === true)
+  if (verb === 'take-back' || verb === 'discard') return void takeOut(asked.id)
+  if (typeof asked.text === 'string' && LANES.has(asked.lane as string)) take($, { id: asked.id, text: asked.text }, asked.lane as Lane)
 }
 
-function take($: EngineInterface, message: ChatMessage, now: boolean): void {
-  if (now && status !== 'idle') return void submit($, message, false)
+// A message goes to the session once; a queued one sent to the steer lane leaves the queue, and a failed one may come again.
+function take($: EngineInterface, message: ChatMessage, lane: Lane): void {
+  const held = lane === 'steer' ? takeOut(message.id) : null
+  if (!held && taken.has(message.id)) return
+  taken.add(message.id)
+  if (lane === 'steer') return void submit($, held ?? message, status === 'idle' && !submitting)
   if (status === 'idle' && !submitting && !queued.length) return void submit($, message, true)
   queued.push(message)
   report($, { type: 'queued', id: message.id })
 }
 
-function sendNow($: EngineInterface, id: string): void {
+function takeOut(id: string): ChatMessage | null {
   const at = queued.findIndex((m) => m.id === id)
-  if (at < 0) return
-  const [message] = queued.splice(at, 1)
-  void submit($, message!, false)
+  return at < 0 ? null : queued.splice(at, 1)[0]!
+}
+
+function returnQueued(): void {
+  returned = [...returned, ...queued]
+  queued = []
 }
 
 function drain($: EngineInterface): void {
@@ -187,6 +213,7 @@ async function submit($: EngineInterface, message: ChatMessage, wait: boolean): 
   if (refused === null) {
     report($, { type: 'sent', id: message.id })
   } else {
+    taken.delete(message.id)
     $.ui.log(`campfire-claude: a message from the chat did not reach the session: ${refused}`, { to: 'debug' })
     report($, { type: 'unsent', id: message.id, reason: refused })
   }
@@ -303,6 +330,8 @@ async function closeChat($: EngineInterface, terminal: string): Promise<void> {
 
 function serve($: EngineInterface, terminal: string, transcript: string): void {
   if (transcript === servedTranscript) return
+  if (conversation !== null && transcript !== conversation) returnQueued()
+  conversation = transcript
   stopHelpers()
   servedTranscript = transcript
   void runHelper($, terminal, transcript)
@@ -429,6 +458,7 @@ export const register: Register = (on) => {
   }).catch((_$, e, next) => next(e))
 
   on('session.end', async ($, e, next) => {
+    if (CHANGES_CONVERSATION.has(e.reason)) returnQueued()
     stopHelpers()
     if (servedTerminal && !KEEPS_CHAT.has(e.reason)) await closeChat($, servedTerminal)
     return next(e)

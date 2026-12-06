@@ -842,7 +842,7 @@ test("a message the chat sends while the session is idle goes to the session at 
 })
 
 test('a message the chat sends while the session works waits in the mod, which reports it queued, and goes to the session as a turn of its own once the session is idle', async ($, on) => {
-  const { queue, now } = SENT_MESSAGES.steps
+  const { queue, steer } = SENT_MESSAGES.steps
   const engine = await chatting($, on, { status: { now: 'busy' } })
   await told(engine, queue.command)
   expect(engine.submitted).toEqual([])
@@ -850,31 +850,31 @@ test('a message the chat sends while the session works waits in the mod, which r
   await $.session.state({ status: 'idle' })
   await engine.settle()
   expect(engine.submitted.length).toBe(1)
-  expect(engine.submitted[0]).toMatchObject(byChat(now.submitted.text))
-  expect(aboutMessages(engine.posted)).toEqual([...queue.reported, ...now.reported])
+  expect(engine.submitted[0]).toMatchObject(byChat(steer.submitted.text))
+  expect(aboutMessages(engine.posted)).toEqual([...queue.reported, ...steer.reported])
 })
 
-test('a queued message the chat sends now goes into the running answer, and leaves the queue', async ($, on) => {
-  const { queue, now } = SENT_MESSAGES.steps
+test('a queued message the chat sends again to the steer lane goes into the running answer, and leaves the queue', async ($, on) => {
+  const { queue, steer } = SENT_MESSAGES.steps
   const engine = await chatting($, on, { status: { now: 'busy' } })
   await told(engine, queue.command)
-  await told(engine, now.command)
+  await told(engine, steer.command)
   expect(engine.submitted.length).toBe(1)
-  expect(engine.submitted[0]).toMatchObject(byChat(now.submitted.text))
-  expect(aboutMessages(engine.posted)).toEqual([...queue.reported, ...now.reported])
+  expect(engine.submitted[0]).toMatchObject(byChat(steer.submitted.text))
+  expect(aboutMessages(engine.posted)).toEqual([...queue.reported, ...steer.reported])
   await $.session.state({ status: 'idle' })
   await engine.settle()
   expect(engine.submitted.length).toBe(1)
 })
 
-test('a message the chat sends with now while the session works goes into the running answer at once; with now while it is idle, as a turn of its own', async ($, on) => {
+test('a message the chat sends to the steer lane while the session works goes into the running answer at once; while it is idle, as a turn of its own', async ($, on) => {
   const { waiting, sent } = SENT_MESSAGES
   const engine = await chatting($, on, { status: { now: 'busy' } })
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: true })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'steer' })}`)
   expect(engine.submitted.length).toBe(1)
   await $.session.state({ status: 'idle' })
   await engine.settle()
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: true })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'steer' })}`)
   expect(engine.submitted.length).toBe(2)
   expect(engine.submitted[0]).toMatchObject(byChat(waiting.text))
   expect(engine.submitted[1]).toMatchObject(byChat(sent.text))
@@ -898,8 +898,8 @@ test("a stop from the chat ends the conversation's running answer, not a sub-age
 test('a message the session refuses is reported unsent with its reason, and the next held one goes on', async ($, on) => {
   const { waiting, sent } = SENT_MESSAGES
   const engine = await chatting($, on, { status: { now: 'busy' }, entered: (text) => (text === waiting.text ? { drop: 'a hook refused it' } : { text }) })
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
   await $.session.state({ status: 'idle' })
   await engine.settle()
   expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([waiting.text, sent.text])
@@ -911,7 +911,7 @@ test('a message the session refuses is reported unsent with its reason, and the 
   ])
 })
 
-test('messages the mod holds when a new helper process names itself come with its hello', async ($, on) => {
+test('messages the mod holds when the conversation changes go to no conversation: the new helper process hears of them as returned in its hello, once', async ($, on) => {
   const OTHER = 'http://127.0.0.1:43124#fedcba9876543210fedcba9876543210'
   const { waiting } = SENT_MESSAGES
   let spawns = 0
@@ -928,19 +928,103 @@ test('messages the mod holds when a new helper process names itself come with it
   })
   await $.session.start(start)
   await engine.settle()
-  feed.write(`campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}\n`)
+  feed.write(`campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}\n`)
   await engine.settle()
   await $.session.end({ reason: 'clear', sessionId: '0b6c1f2e', resume: {} } as never)
+  await $.session.state({ status: 'idle' })
   await $.classic.SessionStart({ source: 'clear', session_id: NEXT_SESSION, transcript_path: NEXT_TRANSCRIPT })
   await engine.settle()
   const toNew = engine.posted.filter((p) => p.url === 'http://127.0.0.1:43124/live')
-  expect(toNew[0]?.events[0]).toEqual({ type: 'hello', state: 'busy', queued: [waiting] })
+  expect(toNew[0]?.events[0]).toEqual({ type: 'hello', state: 'idle', returned: [waiting] })
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(engine.submitted).toEqual([])
+  await $.session.end({ reason: 'other', sessionId: NEXT_SESSION, resume: {} } as never)
+  await $.session.start(start)
+  await engine.settle()
+  const hellos = engine.posted.flatMap((p) => p.events).filter((e) => e.type === 'hello')
+  expect(hellos.at(-1)).toEqual({ type: 'hello', state: 'idle' })
 })
 
-test('a message goes to the session to wait until it is idle, or, sent now, into the running answer', () => {
+test('a restart of the session inside the process keeps its conversation, and the messages the mod holds stay queued', async ($, on) => {
+  const { waiting } = SENT_MESSAGES
+  const engine = await chatting($, on, { status: { now: 'busy' } })
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
+  await $.session.end({ reason: 'other', sessionId: '0b6c1f2e', resume: {} } as never)
+  await $.session.start(start)
+  await engine.settle()
+  const hellos = engine.posted.flatMap((p) => p.events).filter((e) => e.type === 'hello')
+  expect(hellos.at(-1)).toEqual({ type: 'hello', state: 'busy', queued: [waiting] })
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([waiting.text])
+})
+
+test('a branch of the conversation takes the messages the mod holds out of its queue too', async ($, on) => {
+  const { waiting } = SENT_MESSAGES
+  const engine = await chatting($, on, { status: { now: 'busy' } })
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
+  await $.classic.SessionStart({ source: 'fork', session_id: NEXT_SESSION, transcript_path: NEXT_TRANSCRIPT })
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(engine.submitted).toEqual([])
+  const hellos = engine.posted.flatMap((p) => p.events).filter((e) => e.type === 'hello')
+  expect(hellos.at(-1)).toEqual({ type: 'hello', state: 'idle', returned: [waiting] })
+})
+
+test('a queued message the chat takes back or discards leaves the queue, and never goes to the session', async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  const engine = await chatting($, on, { status: { now: 'busy' } })
+  for (const message of [waiting, sent]) await told(engine, `campfire-helper: send ${JSON.stringify({ ...message, lane: 'queue' })}`)
+  await told(engine, `campfire-helper: take-back ${JSON.stringify({ id: waiting.id })}`)
+  await told(engine, `campfire-helper: discard ${JSON.stringify({ id: sent.id })}`)
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(engine.submitted).toEqual([])
+})
+
+test('a message the mod has taken goes to the session once, however often the chat sends it; one the session refused may go again', async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  let tries = 0
+  const engine = await chatting($, on, { entered: (text) => (text === waiting.text && ++tries === 1 ? { drop: 'a hook refused it' } : { text }) })
+  for (const lane of ['steer', 'queue', 'steer']) await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane })}`)
+  for (const lane of ['steer', 'steer']) await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane })}`)
+  expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text, waiting.text])
+})
+
+test('a stop from the chat while the session waits on the person, as on a permission prompt, ends the running answer', async ($, on) => {
+  const { stop } = SENT_MESSAGES.steps
+  const engine = await chatting($, on, { status: { now: 'busy' } })
+  await $.turn.start({ text: 'Und für Minuten?', turnId: LIVE_ANSWER.turn })
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' } as never)
+  await told(engine, stop.command)
+  expect(engine.aborted).toEqual([stop.aborted])
+})
+
+test('after a stop the messages the mod holds go to the session next, each as a turn of its own', async ($, on) => {
+  const { waiting, sent } = SENT_MESSAGES
+  const { stop } = SENT_MESSAGES.steps
+  const status = { now: 'busy' }
+  // The session's info says busy once a message's turn started.
+  const engine = await chatting($, on, { status, entered: (text) => ((status.now = 'busy'), { text }) })
+  await $.turn.start({ text: 'Und für Minuten?', turnId: LIVE_ANSWER.turn })
+  for (const message of [waiting, sent]) await told(engine, `campfire-helper: send ${JSON.stringify({ ...message, lane: 'queue' })}`)
+  await told(engine, stop.command)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: LIVE_ANSWER.turn, reason: 'aborted' } as never)
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  const texts = (): unknown[] => engine.submitted.map((e) => (e as { text: string }).text)
+  expect(texts()).toEqual([waiting.text])
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  expect(texts()).toEqual([waiting.text, sent.text])
+})
+
+test('a message goes to the session to wait until it is idle, or, steered, into the running answer', () => {
   const { steps, waiting, sent } = SENT_MESSAGES
   expect(submitArgs(sent, true)).toEqual(steps.send.submitted)
-  expect(submitArgs(waiting, false)).toEqual(steps.now.submitted)
+  expect(submitArgs(waiting, false)).toEqual(steps.steer.submitted)
 })
 
 test("a message the chat sends after one went to the idle session waits in the mod until the session says it is idle again", async ($, on) => {
@@ -948,8 +1032,8 @@ test("a message the chat sends after one went to the idle session waits in the m
   const status = { now: 'idle' }
   // The session's info says busy once the message's turn started, before its session.state comes.
   const engine = await chatting($, on, { status, entered: (text) => ((status.now = 'busy'), { text }) })
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
   const texts = (): unknown[] => engine.submitted.map((e) => (e as { text: string }).text)
   expect(texts()).toEqual([sent.text])
   expect(aboutMessages(engine.posted)).toEqual([{ type: 'sent', id: sent.id }, { type: 'queued', id: waiting.id }])
@@ -974,8 +1058,8 @@ test('a message the chat sends after one went to the idle session goes to the se
       await $.session.state({ status: 'idle' })
     },
   })
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
   expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text])
   expect(aboutMessages(engine.posted)).toEqual([{ type: 'sent', id: sent.id }, { type: 'sent', id: waiting.id }])
 })
@@ -983,8 +1067,8 @@ test('a message the chat sends after one went to the idle session goes to the se
 test('a message the chat sends after one that started no turn, the session still idle, goes to the session at once', async ($, on) => {
   const { waiting, sent } = SENT_MESSAGES
   const engine = await chatting($, on)
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
   expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text])
   expect(aboutMessages(engine.posted)).toEqual([{ type: 'sent', id: sent.id }, { type: 'sent', id: waiting.id }])
 })
@@ -1000,8 +1084,8 @@ test('a message the chat sends after one whose whole turn ran before the session
       return { text }
     },
   })
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: 'queue' })}`)
   expect(engine.submitted.map((e) => (e as { text: string }).text)).toEqual([sent.text, waiting.text])
 })
 
@@ -1022,7 +1106,7 @@ test('what a report that failed said of the chat\'s messages comes again after t
   let down = false
   const engine = await chatting($, on, { time: undefined, fetched: () => (down ? DOWN : UP), entered: () => ({ drop: 'a hook refused it' }) })
   down = true
-  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, now: false })}`)
+  await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
   down = false
   await engine.clock!.advance(5000)
   expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle' }, { type: 'unsent', id: sent.id, reason: 'a hook refused it' }])
