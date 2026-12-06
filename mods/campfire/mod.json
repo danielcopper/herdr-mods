@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Chat" }
+{ "place": "none", "title": "Chat", "overlay": { "kind": "popup", "width": 1, "height": 1, "frame": "none" } }

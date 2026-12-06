@@ -3,16 +3,20 @@ import { orJoined } from "../../lib/text.js";
 
 export const SETTINGS_FOLDER = "campfire";
 export const THINKING = ["shown", "folds", "hidden"];
-export const CHAT_DEFAULTS = { thinking: "folds" };
+export const STARTS = ["chat", "terminal"];
+export const CHAT_DEFAULTS = { thinking: "folds", start: "chat" };
+const CHOICES = { thinking: THINKING, start: STARTS };
 
 export function chatSettings(read, name) {
   if ("error" in read) return { chosen: CHAT_DEFAULTS, problem: unreadableFile(name, read.error) };
   const { settings, errors } = readSettings(read.text, name);
   if (!settings) return { chosen: CHAT_DEFAULTS, problem: errors[0] };
-  const thinking = settings.thinking ?? CHAT_DEFAULTS.thinking;
-  if (!THINKING.includes(thinking)) {
-    const allowed = orJoined(THINKING.map((v) => `"${v}"`));
-    return { chosen: CHAT_DEFAULTS, problem: `„thinking“ in ${name} ist ${JSON.stringify(thinking)}, nicht ${allowed}; es gilt "${CHAT_DEFAULTS.thinking}"` };
+  const chosen = { ...CHAT_DEFAULTS };
+  const problems = [];
+  for (const [key, allowed] of Object.entries(CHOICES)) {
+    const value = settings[key] ?? CHAT_DEFAULTS[key];
+    if (allowed.includes(value)) chosen[key] = value;
+    else problems.push(`„${key}“ in ${name} ist ${JSON.stringify(value)}, nicht ${orJoined(allowed.map((v) => JSON.stringify(v)))}; es gilt "${CHAT_DEFAULTS[key]}"`);
   }
-  return { chosen: { thinking }, problem: "" };
+  return { chosen, problem: problems.join("; ") };
 }

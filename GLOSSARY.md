@@ -35,9 +35,21 @@ _Avoid_: extension, Claude plugin
 ### The chat (campfire)
 
 **Chat** ("Chat"):\
-The campfire mod as one copy on the screen: one session's conversation, in a pane, the **chat pane**, beside its
+The campfire mod as one copy on the screen: one session's conversation, in a pane, the **chat pane**, paired with its
 terminal.\
 _Avoid_: transcript view, log
+
+**Pair**:\
+A terminal and its chat side by side in one row of a herdr tab, one of the two hidden in herdr's layout document; the
+row carries the pair's size, so the panes beside it keep theirs. The terminal's label `campfire.chat` names its chat's
+pane; both campfire-claude and the chat write it, as each opens or closes chats the other does not.\
+_Avoid_: twin, couple
+
+**Swap**:\
+Flipping which pane of a pair is hidden, the shown one taking the keyboard, while the session in the terminal runs on
+untouched. It runs in a short-lived copy of campfire opened as an overlay, which the pane header's switch (#60) will
+open; until then `mod.open` does.\
+_Avoid_: toggle, flip view
 
 **Conversation** ("Gespräch"):\
 What the chat shows of a session: its **rows**, each a message typed at the prompt, or a slash command or a shell

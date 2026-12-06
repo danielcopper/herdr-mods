@@ -13,12 +13,13 @@ panes and Claude Code's sessions) and a start dialog that opens a new one. It sh
 board layer. Its settings are one machine-local file, `~/.config/herdr-app/lasso/settings.json`, never in this
 repository. The board's UI text is German; English comes later.
 
-**campfire** (`mods/campfire/`): a Claude Code session's conversation as a chat in a pane beside its herdr terminal,
-your messages as bubbles and the answers as Markdown. It reads no session files: the Claude Code mod **campfire-claude**
-(`plugins/campfire-claude/`, installed as a plugin from the repository, which is a Claude Code plugin marketplace)
-starts a helper process (Node) with each interactive session in a herdr terminal, which serves the conversation on
-127.0.0.1 and names its address and token in the terminal's label `campfire`; the chat asks it with herdr's `fetch`. The
-helper's and the chat's tests run on the same recorded sequence, in the Claude Code mod's folder (GLOSSARY.md).
+**campfire** (`mods/campfire/`): a Claude Code session's conversation as a chat in its herdr terminal's place, the two a
+pair that swaps in place, your messages as bubbles and the answers as Markdown. It reads no session files: the Claude
+Code mod **campfire-claude** (`plugins/campfire-claude/`, installed as a plugin from the repository, which is a Claude
+Code plugin marketplace) opens the chat and starts a helper process (Node) with each interactive session in a herdr
+terminal, which serves the conversation on 127.0.0.1 and names its address and token in the terminal's label `campfire`;
+the chat asks it with herdr's `fetch`. The helper's and the chat's tests run on the same recorded sequence, in the
+Claude Code mod's folder (GLOSSARY.md).
 
 ## Where decisions live
 

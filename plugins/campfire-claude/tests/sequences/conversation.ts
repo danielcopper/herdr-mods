@@ -7,7 +7,9 @@
 // the label the helper names itself in (a sample of its value in `address`,
 // every value's shape in `addressShape`), the header its token goes in, the
 // path it serves, and what it serves the chat before the Claude Code mod has
-// reported (`conversation`).
+// reported (`conversation`); the chat's mod (`chatMod`) and props
+// (`chatProps`) as the Claude Code mod opens it, and the terminal's label
+// that names the chat's pane (`chatLabel`).
 //
 // LIVE_ANSWER, a turn of that session as it happens: the chunks of the
 // model's two responses as the Claude Code mod reads them (`steps`, each
@@ -94,10 +96,14 @@ const CONTEXT = [
 const RENAMED = "Session renamed to: parse-duration";
 const TESTED = "\x1b[32m✔\x1b[39m parseDuration(\"2h\")\n\x1b[32m✔\x1b[39m parseDuration(\"90m\")\n\n\x1b[1m2 passing\x1b[22m";
 const WARNED = "(node:4242) Warning: `--experimental-vm-modules` is experimental";
+const TERMINAL = "t7";
 
 export const SAVED_CONVERSATION = {
-  terminal: "t7",
+  terminal: TERMINAL,
   label: "campfire",
+  chatMod: "campfire",
+  chatProps: { terminal: TERMINAL },
+  chatLabel: "campfire.chat",
   address: "http://127.0.0.1:43123#0123456789abcdef0123456789abcdef",
   addressShape: /^http:\/\/127\.0\.0\.1:\d{1,5}#[0-9a-f]{32}$/,
   tokenHeader: "x-campfire-token",

@@ -1,12 +1,15 @@
+import { labelsOf } from "./terminals.js";
+import { onThisMachine } from "../../lib/machine.js";
+
 export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
-// A terminal of another machine (a machine/ prefix) is not served yet.
+// A terminal of another machine is not served yet.
 export function helperAddress(list, terminal) {
-  if (!terminal || terminal.includes("/")) return null;
-  const label = list.find((t) => t.address === terminal)?.labels?.[LABEL];
+  if (!terminal || !onThisMachine(terminal)) return null;
+  const label = labelsOf(list, terminal)[LABEL];
   return typeof label === "string" && HELPER_ADDRESS.test(label) ? label : null;
 }
 

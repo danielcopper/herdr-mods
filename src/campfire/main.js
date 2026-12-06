@@ -1,11 +1,16 @@
 import { View, div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, focused, home, props, readTextFile, terminals, theme } from "herdr";
+import { appHome, checking, closeOverlay, focused, home, notify, props, readTextFile, terminals, theme } from "herdr";
 import { askHelper, helperAddress } from "./conversation.js";
+import { PAIR_NOTICES, PAIR_WAIT_MS, PairKeeper } from "./keeper.js";
+import { SWAP_NOTICES, swapPair } from "./swap.js";
 import { WORKING_HEIGHT, drawRow, drawWorking, hasText, shownText } from "./rows.js";
 import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
+import { firstLine } from "../../lib/text.js";
+export * from "./keeper.js";
+export * from "./swap.js";
 
 export const COLUMN = 760;
 export const LIST_PADDING = 24;
@@ -25,13 +30,14 @@ const MEASURE_OFFSET = -20000;
 const SYNC_MARKDOWN_BYTES = 4096;
 
 export const NOTICES = {
-  noTerminal: "Kein Terminal: öffne den Chat neben dem Terminal einer Claude-Code-Sitzung.",
+  noTerminal: "Kein Terminal: dieser Chat gehört zu keinem Terminal. Starte „claude“ in einem herdr-Terminal, dann öffnet campfire-claude den Chat an seiner Stelle.",
   noHelper: "Dieses Terminal hat keinen Helper-Prozess von campfire-claude.",
   loading: "Lädt das Gespräch …",
   empty: "Noch keine Nachrichten.",
   failed: (reason) => `Das Gespräch ist nicht erreichbar: ${reason}`,
   dropped: (n) => (n === 1 ? "1 Zeile des Gesprächs war nicht lesbar und fehlt." : `${n} Zeilen des Gesprächs waren nicht lesbar und fehlen.`),
   noLive: "Live-Updates fehlen: campfire-claude meldet sich nicht. Das Gespräch zeigt den gespeicherten Stand.",
+  ...PAIR_NOTICES,
 };
 
 const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
@@ -49,9 +55,17 @@ function utf8Bytes(text) {
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
 
+
 export default class Campfire extends View {
   init(_props, cx) {
-    this.terminal = props()?.terminal ?? focused()?.terminal ?? null;
+    const given = props() ?? {};
+    if (given.overlay) return this.swapOnce(given, cx);
+    this.terminal = given.terminal ?? null;
+    this.settingsRead = new Promise((resolve) => (this.settingsReadNow = resolve));
+    this.pair = new PairKeeper(this.terminal, async () => {
+      await this.settingsRead;
+      return props()?.start ?? this.chosen.start;
+    });
     this.address = null;
     this.status = this.terminal ? "noHelper" : "noTerminal";
     this.reason = "";
@@ -82,11 +96,25 @@ export default class Campfire extends View {
     this.watch(cx);
   }
 
+  swapOnce(given, cx) {
+    this.overlay = given.overlay;
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      try {
+        await swapPair(given.terminal ?? null, focused(), () => cx.sleep(PAIR_WAIT_MS));
+      } catch (e) {
+        notify({ title: SWAP_NOTICES.title, body: SWAP_NOTICES.failed(firstLine(e.message)), level: "error" });
+      }
+      closeOverlay(this.overlay);
+    });
+  }
+
   watch(cx) {
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;
     const address = helperAddress(terminals(), this.terminal);
+    this.pair.watch(address, cx);
     if (address === this.address) return this.poll(address, cx);
     this.address = address;
     if (address) this.load(address, cx);
@@ -101,12 +129,17 @@ export default class Campfire extends View {
       const read = await readSettingsFile(readTextFile, path);
       this.readingSettings = false;
       const { chosen, problem } = chatSettings(read, shownPath(path, home()));
-      if (chosen.thinking === this.chosen.thinking && problem === this.settingsProblem) return;
+      this.settingsReadNow();
+      if (JSON.stringify(chosen) === JSON.stringify(this.chosen) && problem === this.settingsProblem) return;
       this.chosen = chosen;
       this.settingsProblem = problem;
       this.takeRows();
       cx.notify();
     });
+  }
+
+  close(cx) {
+    return this.pair?.close(cx);
   }
 
   poll(address, cx) {
@@ -358,6 +391,7 @@ export default class Campfire extends View {
   }
 
   render() {
+    if (this.overlay) return div();
     const t = theme();
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
@@ -367,6 +401,7 @@ export default class Campfire extends View {
       .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped), t)))
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
+      .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)));
   }
 }
