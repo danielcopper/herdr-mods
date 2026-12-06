@@ -9,7 +9,7 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 import { HERDR_GLOBALS, catppuccinTheme, copperTheme, deferred, element, fakeCx, fakeHerdr, rowHandlerRefused, settle, virtualList } from "../herdr-host.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,6 +50,48 @@ function docAnswer(host, request) {
 
 const APP_HOME = "/home/sample-user/.config/herdr-app";
 const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
+// herdr's multi-line input, as lasso's tests fake it: set_value tells no
+// "change" and puts the cursor at the start; type() is the person typing
+// (the cursor after the text, "change" told); enter() is herdr's own Enter,
+// where no binding of the mod's took it: a line break in place of the
+// selection, the cursor after it, "change" and then "submit" told, with
+// `shift` and `secondary` (Ctrl+Enter). focus() gives it the keyboard
+// (host.keyboard "field"); set_auto_grow is recorded in `autoGrow`.
+function textarea(host, opts) {
+  let value = "";
+  let range = { start: 0, end: 0 };
+  const on = {};
+  const area = {
+    placeholder: opts?.placeholder ?? "",
+    autoGrow: null,
+    on: (event, fn) => ((on[event] = fn), true),
+    value: () => value,
+    set_value: (v) => {
+      value = v;
+      range = { start: 0, end: 0 };
+    },
+    selected_range: () => ({ ...range }),
+    set_selected_range: (r) => {
+      if (!(Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 0 && r.start <= r.end && r.end <= value.length)) throw new Error("token range is outside the document or empty");
+      range = { ...r };
+    },
+    set_auto_grow: (min, max) => (area.autoGrow = [min, max]),
+    focus: () => (host.keyboard = "field"),
+    type: (text, cx) => {
+      value = text;
+      range = { start: text.length, end: text.length };
+      cx.call((own) => on.change?.({}, own));
+    },
+    enter: (cx, { shift = false, secondary = false } = {}) => {
+      value = `${value.slice(0, range.start)}\n${value.slice(range.end)}`;
+      range = { start: range.start + 1, end: range.start + 1 };
+      cx.call((own) => on.change?.({}, own));
+      cx.call((own) => on.submit?.({ shift, secondary }, own));
+    },
+  };
+  return area;
+}
+
 // The fake herdr: fetch calls wait until a test answers them; terminals() is
 // `terminalList`, focused() `focus`, props() `copyProps`, theme()
 // `colors`, settings() `{ zoom }`, readTextFile() of the chat's settings
@@ -119,12 +161,26 @@ function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVE
     v_flex: () => element("v_flex"),
     "TextView.markdown": (id, text) => Object.assign(element("textview"), { viewId: id, source: text }),
     "Scrollbar.vertical": (id) => Object.assign(element("scrollbar"), { listId: id }),
+    "TextareaState.new": (opts) => (host.field = textarea(host, opts)),
+    "Textarea.new": (state) => Object.assign(element("textarea"), { state }),
+    keyboard: null,
+    // nextCommand waits until a test calls command().
+    nextCommand: () => {
+      host.commandWait = deferred();
+      return host.commandWait.promise;
+    },
+    command: async (name) => {
+      host.commandWait.resolve(name);
+      await settle();
+    },
+    scrolledTo: [],
     v_virtual_list: (...args) => host.laidOut(virtualList(...args)),
     scroll: { y: 0, viewport: 0, content: 0 },
     "VirtualListScrollHandle.new": () => ({
       offset: () => ({ x: 0, y: host.scroll.y }),
       viewport_size: () => ({ width: 0, height: host.scroll.viewport }),
       content_size: () => ({ width: 0, height: host.scroll.content }),
+      scroll_to_item: (index, how) => host.scrolledTo.push([index, how]),
       scroll_to_bottom: () => {
         host.scrolledToBottom++;
         if (host.scroll.drawn) host.scroll.toBottom = true;
@@ -168,11 +224,14 @@ const PAIRED = "campfire.paired";
 const asked = (call) => `${call.url} ${call.options.headers[TOKEN_HEADER]}`;
 const askOf = (address) => address.replace("#", `${PATH} `);
 
+// A cx whose focus handle gives the conversation the keyboard (host.keyboard "list").
+const chatCx = (options = {}) => fakeCx({ focusHandle: () => ({ focus: () => (globalThis.__chatHost.keyboard = "list") }), ...options });
+
 async function openChat(options = {}) {
   const host = fakeHost({ labels: { [LABEL]: ADDRESS }, ...options });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = fakeCx();
+  const cx = chatCx();
   view.init(host.copyProps, cx);
   await settle();
   return { view, cx, host };
@@ -993,7 +1052,7 @@ async function pairChat({ layout, settingsText = null, props = SAVED_CONVERSATIO
   const host = fakeHost({ layout, settingsText, props, focus, labels });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = fakeCx();
+  const cx = chatCx();
   view.init(host.copyProps, cx);
   await settle();
   return { view, cx, host };
@@ -1060,7 +1119,7 @@ test("no write happens while herdr's panes or tabs and the document disagree; on
   host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = fakeCx();
+  const cx = chatCx();
   view.init(host.copyProps, cx);
   await settle();
   assert.ok(host.docCalls.some((c) => c.method === "doc.get"));
@@ -1096,7 +1155,7 @@ test("the swap waits while herdr's panes and the document disagree", async () =>
   const host = fakeHost({ layout: pairedLayout(), props: { overlay: OVERLAY }, focus: { pane: "p-chat", terminal: null } });
   host.paneList = panesOf(host.layout.value).filter((p) => p.pane !== "p-other");
   globalThis.__chatHost = host;
-  const cx = fakeCx();
+  const cx = chatCx();
   new chat.default().init(host.copyProps, cx);
   await settle();
   assert.deepEqual(written(host), []);
@@ -1191,7 +1250,7 @@ test("where herdr's layout document cannot be read, the chat says so in a line b
   host.docAnswer = () => ({ error: { message: "no document herdr-app\nmore" } });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  view.init(host.copyProps, fakeCx());
+  view.init(host.copyProps, chatCx());
   await settle();
   assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unpaired("no document herdr-app"));
 });
@@ -1203,7 +1262,7 @@ test("mod.open opens campfire as a popup of one pixel without a frame: the copy 
 
 const withTab = (doc, root, id = "c2") => ({ spaces: [{ ...doc.spaces[0], tabs: [...doc.spaces[0].tabs, { id, name: "2", root }] }] });
 const bodies = (host) => host.notified.map((n) => n.body);
-async function overlayOn(host, cx = fakeCx()) {
+async function overlayOn(host, cx = chatCx()) {
   globalThis.__chatHost = host;
   new chat.default().init(host.copyProps, cx);
   await settle();
@@ -1243,7 +1302,7 @@ test("a write herdr refuses, as it saved a change of its own since the read, is 
     host.layout = { ...host.layout, version: host.layout.version + 1 };
     return null;
   };
-  const cx = fakeCx();
+  const cx = chatCx();
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, cx);
@@ -1258,7 +1317,7 @@ test("a write herdr refuses, as it saved a change of its own since the read, is 
 test("where herdr's layout document cannot be read, the chat tries again a watch later, then less and less often, and the line goes once the pair is made", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.docAnswer = () => ({ error: { message: "no document herdr-app" } });
-  const cx = fakeCx();
+  const cx = chatCx();
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, cx);
@@ -1281,7 +1340,7 @@ test("where herdr's layout document cannot be read, the chat tries again a watch
 test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
-  const cx = fakeCx();
+  const cx = chatCx();
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, cx);
@@ -1446,7 +1505,7 @@ test("where hc cannot write the terminal's label, the chat says so in a line bel
   host.hcAnswer = () => ({ code: 1, stdout: "", stderr: "hc: no terminal t7\nmore" });
   const view = new chat.default();
   globalThis.__chatHost = host;
-  view.init(host.copyProps, fakeCx());
+  view.init(host.copyProps, chatCx());
   await settle();
   assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unlabeled("hc: no terminal t7"));
 });
@@ -1550,4 +1609,254 @@ test("once the chat has shown its terminal for a helper process gone, a swap bac
   host.layout = { value: pairedLayout(), version: host.layout.version + 1 };
   await cx.tick();
   assert.equal(written(host).length, 1);
+});
+
+// ---- The text field ----
+
+const ORIGIN = ADDRESS.split("#")[0];
+const TOKEN = ADDRESS.split("#")[1];
+const { waiting: WAITING_MESSAGE, sent: SENT_MESSAGE } = SENT_MESSAGES;
+// The recorded answers with the id the chat gave a message in place of the recorded one.
+const withId = (served, recorded, given) => JSON.parse(JSON.stringify(served).replaceAll(recorded, given));
+// The POST requests to the helper process, as [path, body], each with the token in its header.
+function posted(host) {
+  const posts = host.calls.filter((c) => c.options?.method === "POST");
+  for (const p of posts) assert.equal(p.options.headers[TOKEN_HEADER], TOKEN);
+  return posts.map((c) => [c.url.replace(ORIGIN, ""), JSON.parse(c.options.body)]);
+}
+const lastSentId = (host) => posted(host).filter(([path]) => path === "/send").at(-1)[1].id;
+// herdr running the field's bound key: the action's handler, which must stop it, as herdr runs any action a mod leaves as its own command.
+function act(view, cx, action) {
+  const box = byId(view.render(), "campfire-field");
+  const handler = box.calls.find((c) => c[0] === "on_action" && c[1] === action)?.[2];
+  assert.ok(handler, `the field has no handler for ${action}`);
+  const stopped = cx.stopped;
+  cx.call((own) => handler({}, own));
+  assert.equal(cx.stopped, stopped + 1);
+}
+const click = (view, cx, id) => cx.call((own) => byId(view.render(), id).with.on_click[0]({}, own));
+const fieldContext = (view) => byId(view.render(), "campfire-field").with.key_context[0];
+
+test("Enter sends the field's text to the helper process as it is, with an id of its own, empties the field and shows the message as the person's bubble at once; it stays one bubble once the helper serves it", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  assert.deepEqual(cx.bound, chat.FIELD_KEYS);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.equal(host.field.value(), "");
+  const id = lastSentId(host);
+  assert.match(id, /^m[0-9a-f]{28}$/);
+  assert.deepEqual(posted(host), [["/send", { id, text: SENT_MESSAGE.text }]]);
+  assert.equal(shown(view).at(-1), SENT_MESSAGE.text);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sent, SENT_MESSAGE.id, id))));
+  assert.deepEqual(shown(view).filter((s) => s === SENT_MESSAGE.text).length, 1);
+  await polled(live, SENT_MESSAGES.served.sentSaved, false);
+  assert.deepEqual(shown(view).filter((s) => s === SENT_MESSAGE.text).length, 1);
+  assert.equal(listOf(view.render()).getKey(SENT_MESSAGES.served.sentSaved.rows.length - 1), "u4");
+});
+
+test("Shift+Enter is the field's own line break: the mod binds no Shift+Enter, and sends nothing for it", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  assert.ok(!chat.FIELD_KEYS.some((k) => k.keystroke.includes("shift")));
+  host.field.type("Erste Zeile", cx);
+  host.field.enter(cx, { shift: true });
+  await settle();
+  assert.equal(host.field.value(), "Erste Zeile\n");
+  assert.deepEqual(posted(host), []);
+  assert.ok(view.render());
+});
+
+test("where herdr dropped the field's keys, its own Enter is taken back, the keys are bound again and the text is sent; Ctrl+Enter there sends into the running answer", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  host.field.enter(cx);
+  await settle();
+  assert.equal(host.field.value(), "");
+  assert.deepEqual(cx.bound, [...chat.FIELD_KEYS, ...chat.FIELD_KEYS]);
+  host.field.type(SENT_MESSAGE.text, cx);
+  host.field.enter(cx, { secondary: true });
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.now]), [["/send", WAITING_MESSAGE.text, undefined], ["/send", SENT_MESSAGE.text, true]]);
+  assert.ok(view.render());
+});
+
+test(`the field grows with its text up to ${chat.FIELD_ROWS} lines, then scrolls`, async () => {
+  const { view, host } = await liveChat();
+  assert.equal(chat.FIELD_ROWS, 8);
+  assert.deepEqual(host.field.autoGrow, [1, 8]);
+  assert.equal(find(view.render(), (e) => e.kind === "textarea").state, host.field);
+  assert.equal(host.field.placeholder, "Nachricht an Claude Code");
+});
+
+test('a message sent while the session works shows as waiting above the field until the session takes it; "Jetzt senden" sends it into the running answer', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.queued, WAITING_MESSAGE.id, id))));
+  assert.ok(!shown(view).includes(WAITING_MESSAGE.text), "no bubble while it waits");
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt senden`);
+  click(view, cx, `campfire-message-${id}-button`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/now", { id }]);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.steered, WAITING_MESSAGE.id, id))));
+  assert.equal(byId(view.render(), `campfire-message-${id}`), null);
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+  await polled(live, SENT_MESSAGES.served.steeredSaved);
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+});
+
+test("Ctrl+Enter sends the field's text into the running answer", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { id: lastSentId(host), text: WAITING_MESSAGE.text, now: true }]]);
+  assert.ok(chat.FIELD_KEYS.some((k) => k.keystroke === "ctrl-enter" && k.action === chat.FIELD_ACTIONS.sendNow));
+});
+
+test('while the session works "Stopp" stands beside the field in place of "Senden" and ends the running answer; idle, "Senden" sends', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  assert.equal(byId(view.render(), "campfire-send"), null);
+  assert.equal(textOf(byId(view.render(), "campfire-stop")), "Stopp");
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(posted(host), [["/stop", {}]]);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  host.field.type(SENT_MESSAGE.text, cx);
+  click(view, cx, "campfire-send");
+  await settle();
+  assert.deepEqual(posted(host).at(-1)[1].text, SENT_MESSAGE.text);
+  assert.equal(host.field.value(), "");
+});
+
+test("the up arrow in the empty field brings back the person's last message, again the one before, and down the later ones and the empty field; commands are left out, and an edited message moves the cursor again", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.sentSaved);
+  const recall = `${chat.FIELD_CONTEXT} ${chat.RECALL_CONTEXT}`;
+  assert.equal(fieldContext(view), recall);
+  assert.deepEqual(chat.FIELD_KEYS.filter((k) => k.context === `${chat.RECALL_CONTEXT} > Input`).map((k) => k.keystroke), ["up", "down"]);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  assert.deepEqual(host.field.selected_range(), { start: SENT_MESSAGE.text.length, end: SENT_MESSAGE.text.length });
+  assert.equal(fieldContext(view), recall);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), WAITING_MESSAGE.text);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), SAVED_CONVERSATION.conversation.rows[4].text, "past the commands, to the message before them");
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), SAVED_CONVERSATION.conversation.rows[0].text, "the first message stays");
+  act(view, cx, chat.FIELD_ACTIONS.newer);
+  assert.equal(host.field.value(), SAVED_CONVERSATION.conversation.rows[4].text);
+  host.field.type(`${host.field.value()}!`, cx);
+  assert.equal(fieldContext(view), chat.FIELD_CONTEXT, "edited: the arrows move the cursor");
+  host.field.type("", cx);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  act(view, cx, chat.FIELD_ACTIONS.newer);
+  assert.equal(host.field.value(), "");
+  assert.deepEqual(chat.historyOf([{ kind: "user", text: "/clear" }, { kind: "user", text: "! ls" }, { kind: "user", text: "Hallo" }, { kind: "user", text: "Hallo" }, { kind: "answer", text: "Hi" }]), ["Hallo"]);
+});
+
+test("Esc in the field gives the conversation the keyboard, where the arrow keys, Page Up and Down, Home and End scroll it; up leaves the end, so new text does not pull it back", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  measureAll(view, cx, () => 40);
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.keystroke === "escape"), { keystroke: "escape", action: chat.FIELD_ACTIONS.leave, context: `${chat.FIELD_CONTEXT} > Input` });
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  assert.equal(host.keyboard, "list");
+  const rows = SENT_MESSAGES.served.stopped.rows.length;
+  Object.assign(host.scroll, { viewport: 200, content: rows * 52, y: rows * 52 - 200 });
+  const list = byId(view.render(), "campfire-list");
+  assert.ok(list.with.track_focus);
+  const key = (k, modifiers = {}) => {
+    const stopped = cx.stopped;
+    cx.call((own) => list.with.on_key_down[0]({ key: k, modifiers }, own));
+    return cx.stopped > stopped;
+  };
+  const at = Math.floor(host.scroll.y / 52);
+  assert.ok(key("up"));
+  assert.deepEqual(host.scrolledTo.at(-1), [at, "top"], "the item cut at the top comes whole");
+  assert.equal(view.follow, false);
+  assert.ok(key("pageup"));
+  assert.deepEqual(host.scrolledTo.at(-1), [Math.floor((host.scroll.y - 200) / 52), "top"]);
+  assert.ok(key("home"));
+  assert.deepEqual(host.scrolledTo.at(-1), [0, "top"]);
+  const bottom = host.scrolledToBottom;
+  assert.ok(key("end"));
+  assert.equal(host.scrolledToBottom, bottom + 1);
+  assert.equal(view.follow, true);
+  assert.ok(!key("a"), "other keys go on to herdr");
+  assert.ok(!key("up", { control: true }));
+});
+
+test("when herdr gives the chat's pane the keyboard, the field takes it", async () => {
+  const { host } = await liveChat();
+  assert.notEqual(host.keyboard, "field");
+  await host.command("focus");
+  assert.equal(host.keyboard, "field");
+  assert.ok(JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8")).focusable, "herdr hands focus only to a focusable mod");
+});
+
+test('a message the helper process could not send shows its reason above the field, and "Erneut senden" sends it again under its id; so does one whose sending failed in the chat', async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  await host.answer({ status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
+  assert.ok(!shown(view).includes(SENT_MESSAGE.text));
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Nicht gesendet: der Helper-Prozess ist beschäftigt${SENT_MESSAGE.text.split("\n")[0]}Erneut senden`);
+  await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
+  click(view, cx, `campfire-message-${id}-button`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text }]);
+  await host.answer(ok("{}"));
+  const failed = { ...SENT_MESSAGES.served.stopped, live: { ...SENT_MESSAGES.served.stopped.live, messages: [{ id, text: SENT_MESSAGE.text, state: "failed", reason: "a hook refused it" }, { id: 7 }, { id: "x", text: "y", state: "failed" }] } };
+  await host.answer(ok(JSON.stringify(failed)));
+  assert.equal(findAll(view.render(), (e) => e.with.id?.[0]?.startsWith("campfire-message-") && !e.with.id[0].endsWith("-button")).length, 1, "a message without its id, text or reason is not drawn");
+  assert.match(textOf(byId(view.render(), `campfire-message-${id}`)), /^Nicht gesendet: a hook refused it/);
+  click(view, cx, `campfire-message-${id}-button`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text }]);
+});
+
+test("without campfire-claude the field sends nothing, says why, and keeps its text", async () => {
+  const { view, cx, host } = await loadedChat();
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht gesendet: campfire-claude meldet sich nicht");
+});
+
+test("the field stands only below a conversation: not without a terminal or a helper process, nor while it loads", async () => {
+  const { view, host } = await openChat();
+  assert.equal(byId(view.render(), "campfire-field"), null, "loading");
+  await host.answer(ok(JSON.stringify(SAVED_CONVERSATION.conversation)));
+  assert.ok(byId(view.render(), "campfire-field"));
+  const none = await openChat({ labels: {} });
+  assert.equal(byId(none.view.render(), "campfire-field"), null);
+});
+
+test("a message the helper process serves to a poll that started before it took the message shows once", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  await cx.fire();
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sending, WAITING_MESSAGE.id, id))));
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
 });

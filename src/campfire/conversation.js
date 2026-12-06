@@ -4,6 +4,9 @@ import { onThisMachine } from "../../lib/machine.js";
 export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
+export const SEND_PATH = "/send";
+export const NOW_PATH = "/now";
+export const STOP_PATH = "/stop";
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
 // A terminal of another machine is not served yet.
@@ -21,6 +24,8 @@ function conversationRequest(address, version) {
 
 const KINDS = new Set(["user", "answer", "output", "thinking"]);
 const STATES = new Set(["busy", "waiting", "idle"]);
+const isMessage = (m) =>
+  typeof m?.id === "string" && typeof m.text === "string" && (m.state === "queued" || (m.state === "failed" && typeof m.reason === "string"));
 const isRow = (row) =>
   typeof row?.id === "string" && KINDS.has(row.kind) && typeof row.text === "string" && (row.ms === undefined || (row.kind === "thinking" && Number.isFinite(row.ms)));
 
@@ -41,7 +46,13 @@ function parseConversation(text, asked) {
   return {
     version,
     ...(Array.isArray(rows) ? readRows(rows) : {}),
-    live: { connected: live?.connected === true, state: STATES.has(live?.state) ? live.state : "idle", rows: liveRows.rows, dropped: liveRows.dropped },
+    live: {
+      connected: live?.connected === true,
+      state: STATES.has(live?.state) ? live.state : "idle",
+      rows: liveRows.rows,
+      dropped: liveRows.dropped,
+      messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],
+    },
   };
 }
 
@@ -55,6 +66,16 @@ function helperError(body) {
 }
 
 const helperFailure = (status, body) => helperError(body) || `der Helper-Prozess antwortete mit ${status}`;
+
+export async function tellHelper(address, path, body) {
+  const [, origin, token] = HELPER_ADDRESS.exec(address);
+  try {
+    const response = await fetch(`${origin}${path}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return response.ok ? { ok: true } : { ok: false, reason: helperFailure(response.status, await response.text()) };
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
+}
 
 export async function askHelper(address, version = null) {
   try {
