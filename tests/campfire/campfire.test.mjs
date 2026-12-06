@@ -1630,6 +1630,15 @@ function act(view, cx, action) {
 }
 const click = (view, cx, id) => cx.call((own) => byId(view.render(), id).with.on_click[0]({}, own));
 const fieldContext = (view) => byId(view.render(), "campfire-field").with.key_context[0];
+// The helper's answer to the first open request to `path`.
+async function answerAt(host, path, result = ok("{}")) {
+  const call = host.calls.find((c) => !c.done && c.url.endsWith(path));
+  assert.ok(call, `no open request to ${path}`);
+  call.done = true;
+  call.resolve({ status: result.status, ok: result.status >= 200 && result.status < 300, url: call.url, text: async () => result.body });
+  await settle();
+}
+const withMessages = (served, messages) => ({ ...served, live: { ...served.live, messages } });
 
 test("Enter sends the field's text to the helper process as it is, with an id of its own, empties the field and shows the message as the person's bubble at once; it stays one bubble once the helper serves it", async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
@@ -1642,7 +1651,7 @@ test("Enter sends the field's text to the helper process as it is, with an id of
   assert.equal(host.field.value(), "");
   const id = lastSentId(host);
   assert.match(id, /^m[0-9a-f]{32}$/);
-  assert.deepEqual(posted(host), [["/send", { id, text: SENT_MESSAGE.text }]]);
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.send.asked.body, id }]]);
   assert.equal(shown(view).at(-1), SENT_MESSAGE.text);
   await host.answer(ok("{}"));
   await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sent, SENT_MESSAGE.id, id))));
@@ -1663,7 +1672,7 @@ test("Shift+Enter is the field's own line break: the mod binds no Shift+Enter, a
   assert.ok(view.render());
 });
 
-test("where herdr dropped the field's keys, its own Enter is taken back, the keys are bound again and the text is sent; Ctrl+Enter there sends into the running answer", async () => {
+test("where herdr dropped the field's keys, its own Enter is taken back, the keys are bound again and the text is sent to the steer lane; Ctrl+Enter there sends now", async () => {
   const { view, cx, host } = await liveChat();
   host.field.type(WAITING_MESSAGE.text, cx);
   host.field.enter(cx);
@@ -1673,7 +1682,8 @@ test("where herdr dropped the field's keys, its own Enter is taken back, the key
   host.field.type(SENT_MESSAGE.text, cx);
   host.field.enter(cx, { secondary: true });
   await settle();
-  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.now]), [["/send", WAITING_MESSAGE.text, undefined], ["/send", SENT_MESSAGE.text, true]]);
+  await answerAt(host, "/stop");
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", WAITING_MESSAGE.text, "steer"], ["/stop", undefined, undefined], ["/send", SENT_MESSAGE.text, "queue"]]);
   assert.ok(view.render());
 });
 
@@ -1685,20 +1695,30 @@ test(`the field grows with its text up to ${chat.FIELD_ROWS} lines, then scrolls
   assert.equal(host.field.placeholder, "Nachricht an Claude Code");
 });
 
-test('a message sent while the session works shows as waiting above the field until the session takes it; "Jetzt senden" sends it into the running answer', async () => {
-  const live = await liveChat();
-  const { view, cx, host } = live;
+test("Enter while an answer runs sends the field's text to the steer lane, into the running answer", async () => {
+  const { view, cx, host } = await liveChat();
   host.field.type(WAITING_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.send);
   await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
+});
+
+test('Ctrl+X Enter queues the message: it waits above the field until the session takes it, with "Jetzt senden", "Zurück ins Feld" and "Verwerfen"; "Jetzt senden" sends it to the steer lane, into the running answer', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.action === chat.FIELD_ACTIONS.queue), { keystroke: "ctrl-x enter", action: "campfire_queue", context: "CampfireField > Input" });
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  await settle();
   const id = lastSentId(host);
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.queue.asked.body, id }]]);
   await host.answer(ok("{}"));
   await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.queued, WAITING_MESSAGE.id, id))));
   assert.ok(!shown(view).includes(WAITING_MESSAGE.text), "no bubble while it waits");
-  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt senden`);
-  click(view, cx, `campfire-message-${id}-button`);
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt sendenZurück ins FeldVerwerfen`);
+  click(view, cx, `campfire-message-${id}-send`);
   await settle();
-  assert.deepEqual(posted(host).at(-1), ["/now", { id }]);
+  assert.deepEqual(posted(host).at(-1), ["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id }]);
   await host.answer(ok("{}"));
   await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.steered, WAITING_MESSAGE.id, id))));
   assert.equal(byId(view.render(), `campfire-message-${id}`), null);
@@ -1707,13 +1727,31 @@ test('a message sent while the session works shows as waiting above the field un
   assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
 });
 
-test("Ctrl+Enter sends the field's text into the running answer", async () => {
-  const { view, cx, host } = await liveChat();
-  host.field.type(WAITING_MESSAGE.text, cx);
+test("Ctrl+Enter sends now: the running answer stops, then the queued messages and the field's text go to the session together, one message that waits for the stop", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.action === chat.FIELD_ACTIONS.sendNow), { keystroke: "ctrl-enter", action: "campfire_send_now", context: "CampfireField > Input" });
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.sendNow);
   await settle();
-  assert.deepEqual(posted(host), [["/send", { id: lastSentId(host), text: WAITING_MESSAGE.text, now: true }]]);
-  assert.ok(chat.FIELD_KEYS.some((k) => k.keystroke === "ctrl-enter" && k.action === chat.FIELD_ACTIONS.sendNow));
+  assert.equal(host.field.value(), "");
+  await answerAt(host, "/discard");
+  assert.equal(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`), null);
+  await answerAt(host, "/stop");
+  assert.deepEqual(posted(host).map(([path, body]) => (path === "/send" ? [path, body.text, body.lane] : [path, body])), [
+    ["/discard", { id: WAITING_MESSAGE.id }],
+    ["/stop", {}],
+    ["/send", `${WAITING_MESSAGE.text}\n\n${SENT_MESSAGE.text}`, "queue"],
+  ]);
+});
+
+test("Ctrl+Enter while no answer runs sends the field's text at once and stops nothing", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
 });
 
 test('while the session works "Stopp" stands beside the field in place of "Senden" and ends the running answer; idle, "Senden" sends', async () => {
@@ -1732,6 +1770,16 @@ test('while the session works "Stopp" stands beside the field in place of "Sende
   await settle();
   assert.deepEqual(posted(host).at(-1)[1].text, SENT_MESSAGE.text);
   assert.equal(host.field.value(), "");
+});
+
+test('"Stopp" stands beside the field also while the session waits on the person, as on a permission prompt', async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, state: "waiting" } }, false);
+  assert.equal(byId(view.render(), "campfire-send"), null);
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(posted(host), [["/stop", {}]]);
 });
 
 test("the up arrow in the empty field brings back the person's last message, again the one before, and down the later ones and the empty field; commands are left out, and an edited message moves the cursor again", async () => {
@@ -1806,7 +1854,7 @@ test("when herdr gives the chat's pane the keyboard, the field takes it", async 
   assert.ok(JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8")).focusable, "herdr hands focus only to a focusable mod");
 });
 
-test('a message the helper process could not send shows its reason above the field, and "Erneut senden" sends it again under its id; so does one whose sending failed in the chat', async () => {
+test('a message the helper process could not send shows its reason above the field, and "Jetzt senden" sends it again under its id to the steer lane; so does one whose sending failed in the chat', async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
   host.field.type(SENT_MESSAGE.text, cx);
@@ -1815,19 +1863,114 @@ test('a message the helper process could not send shows its reason above the fie
   const id = lastSentId(host);
   await host.answer({ status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
   assert.ok(!shown(view).includes(SENT_MESSAGE.text));
-  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Nicht gesendet: der Helper-Prozess ist beschäftigt${SENT_MESSAGE.text.split("\n")[0]}Erneut senden`);
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Nicht gesendet: der Helper-Prozess ist beschäftigt${SENT_MESSAGE.text.split("\n")[0]}Jetzt sendenZurück ins FeldVerwerfen`);
   await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
-  click(view, cx, `campfire-message-${id}-button`);
+  click(view, cx, `campfire-message-${id}-send`);
   await settle();
-  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text }]);
+  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text, lane: "steer" }]);
   await host.answer(ok("{}"));
-  const failed = { ...SENT_MESSAGES.served.stopped, live: { ...SENT_MESSAGES.served.stopped.live, messages: [{ id, text: SENT_MESSAGE.text, state: "failed", reason: "a hook refused it" }, { id: 7 }, { id: "x", text: "y", state: "failed" }] } };
+  const failed = withMessages(SENT_MESSAGES.served.stopped, [{ id, text: SENT_MESSAGE.text, state: "failed", reason: "a hook refused it" }, { id: 7 }, { id: "x", text: "y", state: "failed" }]);
   await host.answer(ok(JSON.stringify(failed)));
-  assert.equal(findAll(view.render(), (e) => e.with.id?.[0]?.startsWith("campfire-message-") && !e.with.id[0].endsWith("-button")).length, 1, "a message without its id, text or reason is not drawn");
+  assert.equal(findAll(view.render(), (e) => /^campfire-message-[^-]+$/.test(e.with.id?.[0] ?? "")).length, 1, "a message without its id, text or reason is not drawn");
   assert.match(textOf(byId(view.render(), `campfire-message-${id}`)), /^Nicht gesendet: a hook refused it/);
-  click(view, cx, `campfire-message-${id}-button`);
+  click(view, cx, `campfire-message-${id}-send`);
   await settle();
-  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text }]);
+  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text, lane: "steer" }]);
+});
+
+test('"Zurück ins Feld" takes a queued or failed message out of what campfire-claude holds and puts its text into the field, before what the field holds; "Verwerfen" takes it out and drops it; one the helper process does not give up stays, with the reason', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const other = { id: "m-other", text: "Noch etwas.", state: "failed", reason: "a hook refused it" };
+  await polled(live, withMessages(SENT_MESSAGES.served.queued, [...SENT_MESSAGES.served.queued.live.messages, other]));
+  host.field.type("Angefangen", cx);
+  click(view, cx, `campfire-message-${WAITING_MESSAGE.id}-take-back`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/take-back", { id: WAITING_MESSAGE.id }]);
+  await answerAt(host, "/take-back");
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.equal(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`), null);
+  click(view, cx, `campfire-message-${other.id}-discard`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/discard", { id: other.id }]);
+  await answerAt(host, "/discard", { status: 409, body: JSON.stringify({ error: "no queued or failed message m-other" }) });
+  assert.ok(byId(view.render(), `campfire-message-${other.id}`));
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: no queued or failed message m-other");
+  click(view, cx, `campfire-message-${other.id}-discard`);
+  await settle();
+  await answerAt(host, "/discard");
+  assert.equal(byId(view.render(), `campfire-message-${other.id}`), null);
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+});
+
+test('a message whose sending failed in the chat goes back into the field with "Zurück ins Feld", or is dropped with "Verwerfen", without asking the helper process', async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const failSending = async (text) => {
+    host.field.type(text, cx);
+    act(view, cx, chat.FIELD_ACTIONS.send);
+    await settle();
+    await answerAt(host, "/send", { status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
+    return lastSentId(host);
+  };
+  const kept = await failSending(SENT_MESSAGE.text);
+  const dropped = await failSending(WAITING_MESSAGE.text);
+  const sends = posted(host).length;
+  click(view, cx, `campfire-message-${dropped}-discard`);
+  click(view, cx, `campfire-message-${kept}-take-back`);
+  await settle();
+  assert.equal(posted(host).length, sends);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
+});
+
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane and stop, Ctrl+X Enter and Ctrl+Enter send nothing', async () => {
+  const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
+  assert.ok(capabilities);
+  const live = await liveChat({}, bare);
+  const { view, cx, host } = live;
+  for (const id of ["campfire-field", "campfire-send", "campfire-stop"]) assert.equal(byId(view.render(), id), null, id);
+  await polled(live, { ...SENT_MESSAGES.served.queued, capabilities: { verbs: ["send"], lanes: ["steer"] } });
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  assert.ok(byId(view.render(), "campfire-send"));
+  assert.equal(textOf(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt senden`);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+});
+
+test("a message the chat put back into the field when the terminal's helper process changed, which the new one serves as returned, is not put back twice", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  await settle();
+  const id = lastSentId(host);
+  host.field.type("Angefangen", cx);
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(withMessages(SENT_MESSAGES.served.stopped, [{ id, text: WAITING_MESSAGE.text, state: "returned" }])) });
+  await settle();
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.deepEqual(host.calls.filter((c) => c.options?.method === "POST").map((c) => c.url), [`${ORIGIN}/send`, `${OTHER.split("#")[0]}/take-back`]);
+});
+
+test("messages campfire-claude returns when the terminal's conversation changes come back into the field once, before what it holds, and the chat takes them back from the helper process", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  host.field.type("Angefangen", cx);
+  const returned = withMessages(SENT_MESSAGES.served.stopped, [{ ...WAITING_MESSAGE, state: "returned" }]);
+  await polled(live, returned, false);
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.equal(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`), null);
+  assert.deepEqual(posted(host), [["/take-back", { id: WAITING_MESSAGE.id }]]);
+  await answerAt(host, "/take-back");
+  await polled(live, returned, false);
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.equal(posted(host).length, 1);
 });
 
 test("without campfire-claude the field sends nothing, says why, and keeps its text", async () => {
@@ -1903,7 +2046,7 @@ test("keys herdr did not bind are named above the field until they are bound, wh
   let missing = 1;
   const live = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - missing } }, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
-  const unbound = "Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 4 von 5 gebunden";
+  const unbound = "Enter, Strg+X Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 5 von 6 gebunden";
   assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.send);

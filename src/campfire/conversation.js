@@ -5,8 +5,9 @@ export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
 export const SEND_PATH = "/send";
-export const NOW_PATH = "/now";
 export const STOP_PATH = "/stop";
+export const TAKE_BACK_PATH = "/take-back";
+export const DISCARD_PATH = "/discard";
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
 // A terminal of another machine is not served yet.
@@ -25,7 +26,8 @@ function conversationRequest(address, version) {
 const KINDS = new Set(["user", "answer", "output", "thinking"]);
 const STATES = new Set(["busy", "waiting", "idle"]);
 const isMessage = (m) =>
-  typeof m?.id === "string" && typeof m.text === "string" && (m.state === "queued" || (m.state === "failed" && typeof m.reason === "string"));
+  typeof m?.id === "string" && typeof m.text === "string" && (m.state === "queued" || m.state === "returned" || (m.state === "failed" && typeof m.reason === "string"));
+const words = (list) => (Array.isArray(list) ? list.filter((w) => typeof w === "string") : []);
 const isRow = (row) =>
   typeof row?.id === "string" && KINDS.has(row.kind) && typeof row.text === "string" && (row.ms === undefined || (row.kind === "thinking" && Number.isFinite(row.ms)));
 
@@ -45,6 +47,7 @@ function parseConversation(text, asked) {
   const liveRows = readRows(Array.isArray(live?.rows) ? live.rows : []);
   return {
     version,
+    capabilities: { verbs: words(answer?.capabilities?.verbs), lanes: words(answer?.capabilities?.lanes) },
     ...(Array.isArray(rows) ? readRows(rows) : {}),
     live: {
       connected: live?.connected === true,

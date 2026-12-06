@@ -44,6 +44,7 @@ export const NOTICES = {
 };
 
 const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [], unstopped: "" };
+const NO_CAPABILITIES = { verbs: [], lanes: [] };
 const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {
@@ -79,6 +80,7 @@ export default class Campfire extends View {
     this.savedDropped = 0;
     this.version = null;
     this.live = NO_LIVE;
+    this.capabilities = NO_CAPABILITIES;
     this.polling = 0;
     this.flipped = new Set();
     this.chosen = CHAT_DEFAULTS;
@@ -203,7 +205,7 @@ export default class Campfire extends View {
     });
   }
 
-  show({ status, rows = [], dropped = 0, reason = "", version = null, live = NO_LIVE }, cx) {
+  show({ status, rows = [], dropped = 0, reason = "", version = null, capabilities = NO_CAPABILITIES, live = NO_LIVE }, cx) {
     this.status = status;
     this.reason = reason;
     this.unreachable = "";
@@ -212,6 +214,8 @@ export default class Campfire extends View {
     this.version = version;
     this.field.reclaim(this.live.messages);
     this.live = live;
+    this.capabilities = capabilities;
+    this.field.update(live.messages, cx);
     this.polling = 0;
     this.flipped = new Set();
     this.heights = {};
@@ -225,7 +229,8 @@ export default class Campfire extends View {
     cx.notify();
   }
 
-  update({ rows, dropped, version, live }, cx, settled = false) {
+  update({ rows, dropped, version, capabilities, live }, cx, settled = false) {
+    this.capabilities = capabilities;
     if (!settled && !rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
     this.unreachable = "";
     if (rows) {
@@ -234,6 +239,7 @@ export default class Campfire extends View {
     }
     this.version = version;
     this.live = live;
+    this.field.update(live.messages, cx);
     this.takeRows();
     this.keepAtEnd();
     cx.notify();
@@ -300,8 +306,20 @@ export default class Campfire extends View {
     return this.status === "ready" && this.live.connected && this.live.state === "busy";
   }
 
+  answering() {
+    return this.status === "ready" && this.live.connected && (this.live.state === "busy" || this.live.state === "waiting");
+  }
+
   canSend() {
     return this.status === "ready" && this.live.connected;
+  }
+
+  offers(verb) {
+    return this.capabilities.verbs.includes(verb);
+  }
+
+  offersLane(lane) {
+    return this.offers("send") && this.capabilities.lanes.includes(lane);
   }
 
   tell(path, body) {
@@ -499,6 +517,6 @@ export default class Campfire extends View {
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, { messages: this.live.messages, unstopped: this.live.unstopped, working: this.working(), column: COLUMN, padding: LIST_PADDING })));
+      .when(ready, (el) => el.child(this.field.draw(t, { messages: this.live.messages, unstopped: this.live.unstopped, answering: this.answering(), column: COLUMN, padding: LIST_PADDING })));
   }
 }
