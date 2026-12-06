@@ -5,7 +5,8 @@
 
 import { div } from "gpui-kit";
 import { v_flex, ScrollHandle } from "gpui-base";
-import { clampOffset, revealOffset, spanStarts } from "../scroll.js";
+import { clampOffset, revealOffset } from "../scroll.js";
+import { scrolledOffset, spanStarts } from "../../../lib/spans.js";
 
 // The list's height until herdr laid it out (scrollOf).
 export const VIEWPORT_GUESS = 1000;
@@ -20,15 +21,7 @@ export function scrollOf(handle) {
   return { offset: handle.offset().y, viewport: height || VIEWPORT_GUESS, width };
 }
 
-// herdr runs a key's scroll_to_item at its next frame: until the handle
-// has moved, the band stands where that scroll goes.
-function followed(s, at) {
-  if (s.revealed?.from === at.offset) return s.revealed.to;
-  s.revealed = null;
-  return at.offset;
-}
-
-const bandOffset = (s, at, content) => clampOffset(followed(s, at), content, at.viewport);
+const bandOffset = (s, at, content) => clampOffset(scrolledOffset(s, at.offset), content, at.viewport);
 
 export function placeBand(s, content, at) {
   const offset = bandOffset(s, at, content);

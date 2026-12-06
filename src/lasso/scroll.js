@@ -72,16 +72,6 @@ export function thumbOf(s, min = 16) {
   return { start, length };
 }
 
-export function spanStarts(lengths, gap, pad = 0) {
-  const starts = [];
-  let at = pad;
-  for (const length of lengths) {
-    starts.push(at);
-    at += length + gap;
-  }
-  return { starts, content: lengths.length ? at - gap : pad };
-}
-
 // The block's offset when it draws the details of the item `key`: 0 for
 // another item than the last (ui.at), at once, kept within the content,
 // which a resize or a refresh may have changed.

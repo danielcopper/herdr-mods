@@ -10,6 +10,7 @@ import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
 import { firstLine } from "../../lib/text.js";
+import { scrolledOffset, spanStarts } from "../../lib/spans.js";
 export * from "./keeper.js";
 export * from "./swap.js";
 export * from "./field.js";
@@ -42,7 +43,7 @@ export const NOTICES = {
   ...PAIR_NOTICES,
 };
 
-const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [] };
+const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [], unstopped: "" };
 const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {
@@ -96,7 +97,7 @@ export default class Campfire extends View {
     this.lastOffset = 0;
     this.scroll = VirtualListScrollHandle.new();
     this.sizes = [];
-    this.leftEnd = null;
+    this.keyScroll = { revealed: null };
     this.listFocus = cx.focus_handle();
     this.field = new Field(this, cx);
     this.followCommands(cx);
@@ -209,9 +210,9 @@ export default class Campfire extends View {
     this.saved = rows;
     this.savedDropped = dropped;
     this.version = version;
+    this.field.reclaim(this.live.messages);
     this.live = live;
     this.polling = 0;
-    this.field.forget();
     this.flipped = new Set();
     this.heights = {};
     this.lastHeight = {};
@@ -310,7 +311,7 @@ export default class Campfire extends View {
   sent(cx) {
     this.takeRows();
     this.follow = true;
-    this.leftEnd = null;
+    this.keyScroll.revealed = null;
     this.scroll.scroll_to_bottom();
     cx.notify();
   }
@@ -326,20 +327,13 @@ export default class Campfire extends View {
     cx.notify();
   }
 
-  itemAt(y) {
-    let top = 0;
-    for (let i = 0; i < this.sizes.length; i++) {
-      if (top + this.sizes[i] > y) return { index: i, top };
-      top += this.sizes[i];
-    }
-    return { index: Math.max(0, this.sizes.length - 1), top: Math.max(0, top - (this.sizes.at(-1) ?? 0)) };
+  itemAt(starts, y) {
+    const found = starts.findIndex((top, i) => top + this.sizes[i] > y);
+    const index = found < 0 ? Math.max(0, starts.length - 1) : found;
+    return { index, top: starts[index] ?? 0 };
   }
 
-  topOf(index) {
-    return this.sizes.slice(0, index).reduce((sum, size) => sum + size, 0);
-  }
-
-  // herdr's list scrolls to an item, not by pixels: each key brings an item's top to the top.
+  // herdr's list scrolls to an item, not by pixels: each key but End brings an item's top to the top.
   listKey(e, cx) {
     const mod = e.modifiers ?? {};
     if (!LIST_KEYS.has(e.key) || mod.control || mod.alt || mod.platform || mod.shift || !this.sizes.length) return;
@@ -347,34 +341,30 @@ export default class Campfire extends View {
     const at = this.scroll.offset().y;
     if (e.key === "end") {
       this.follow = true;
-      this.leftEnd = null;
+      this.keyScroll.revealed = null;
       this.scroll.scroll_to_bottom();
       return cx.notify();
     }
-    const here = this.itemAt(at);
+    const { starts } = spanStarts(this.sizes, 0);
+    const here = this.itemAt(starts, at);
     const page = this.scroll.viewport_size().height;
     let index;
     if (e.key === "home") index = 0;
     else if (e.key === "up") index = here.top < at ? here.index : here.index - 1;
     else if (e.key === "down") index = here.index + 1;
-    else if (e.key === "pageup") index = this.itemAt(Math.max(0, at - page)).index;
-    else index = this.itemAt(at + page).index;
+    else if (e.key === "pageup") index = this.itemAt(starts, Math.max(0, at - page)).index;
+    else index = this.itemAt(starts, at + page).index;
     index = Math.max(0, Math.min(index, this.sizes.length - 1));
-    if (this.topOf(index) < at) {
+    if (starts[index] < at) {
       this.follow = false;
-      this.leftEnd = at;
+      this.keyScroll.revealed = { from: at, to: starts[index] };
     }
     this.scroll.scroll_to_item(index, "top");
     cx.notify();
   }
 
   trackFollow() {
-    const at = this.scroll.offset().y;
-    // Until herdr has scrolled up as a key asked, the list is still at its end and must not follow.
-    if (this.leftEnd !== null) {
-      if (at === this.leftEnd) return;
-      this.leftEnd = null;
-    }
+    const at = scrolledOffset(this.keyScroll, this.scroll.offset().y);
     if (at + this.scroll.viewport_size().height >= this.scroll.content_size().height - 2) this.follow = true;
     else if (at < this.lastOffset - 4) this.follow = false;
     this.lastOffset = at;
@@ -509,6 +499,6 @@ export default class Campfire extends View {
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, { messages: this.live.messages, working: this.working(), column: COLUMN, padding: LIST_PADDING })));
+      .when(ready, (el) => el.child(this.field.draw(t, { messages: this.live.messages, unstopped: this.live.unstopped, working: this.working(), column: COLUMN, padding: LIST_PADDING })));
   }
 }

@@ -52,6 +52,7 @@ function parseConversation(text, asked) {
       rows: liveRows.rows,
       dropped: liveRows.dropped,
       messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],
+      unstopped: typeof live?.unstopped === "string" ? live.unstopped : "",
     },
   };
 }

@@ -67,6 +67,7 @@ function parseConversation(text, asked) {
       rows: liveRows.rows,
       dropped: liveRows.dropped,
       messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],
+      unstopped: typeof live?.unstopped === "string" ? live.unstopped : "",
     },
   };
 }
@@ -102,6 +103,33 @@ export async function askHelper(address, version = null) {
   }
 }
 
+// ==== src/campfire/ids.js ====
+
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const freshId = (prefix) => `${prefix}${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+
+// ==== lib/button.js ====
+
+// A button; `primary` is the solid one. A disabled one ignores clicks.
+export function button(t, id, label, primary, action, disabled = false) {
+  return div()
+    .id(id)
+    .px(12)
+    .py(7)
+    .rounded(6)
+    .text_size(12)
+    .cursor_pointer()
+    .opacity(disabled ? 0.5 : 1)
+    .bg(primary ? t.solid : t.raised)
+    .text_color(primary ? t.solid_foreground : t.foreground)
+    .when(primary, (el) => el.font_semibold())
+    .hover((s) => s.bg(primary ? t.accent : t.hover))
+    .on_click((_e, cx) => {
+      if (!disabled) action(cx);
+    })
+    .child(label);
+}
+
 // ==== lib/enter.js ====
 
 // herdr's Enter leaves the active cursor after its own line break.
@@ -116,11 +144,40 @@ export function takeBackEnter(input, before) {
   return single;
 }
 
+export const REBOUND = "Tasten neu gebunden – bitte Enter noch einmal";
+
+// A plain Enter, or Ctrl+Enter (secondary), gets to an input's submit only
+// where the mod's own binding of it is missing (dropped by a load of
+// keys.json, or never bound), after herdr put a line break in place of each
+// selection and told "change". set_value tells no "change": reset() follows
+// it.
+export function enterFallback(input, { rebind, enter, enterNow = null, rebound, changed = () => {} }) {
+  let before = input.value();
+  let now = before;
+  input.on("change", (e, cx) => {
+    before = now;
+    now = input.value();
+    changed(cx);
+  });
+  return {
+    reset(text) {
+      before = now = text;
+    },
+    submit(e, cx) {
+      if (e?.shift || (e?.secondary && !enterNow)) return;
+      now = before;
+      rebind(cx);
+      if (!takeBackEnter(input, before)) return rebound(cx);
+      if (e?.secondary) enterNow(cx);
+      else enter(cx);
+    },
+  };
+}
+
 // ==== src/campfire/field.js ====
 
 export const FIELD_ROWS = 8;
 export const FIELD_CONTEXT = "CampfireField";
-// Only while the field is empty or holds an unedited recalled message do the arrow keys recall; else they move the cursor.
 export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
   send: "campfire_send",
@@ -147,66 +204,54 @@ export const FIELD_TEXT = {
   notConnected: "campfire-claude meldet sich nicht",
   notSentNow: (reason) => `Nicht jetzt gesendet: ${reason}`,
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
-  rebound: "Tasten neu gebunden – bitte Enter noch einmal",
+  rebound: REBOUND,
   notBound: (reason) => `Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
 };
 
-// The field sends no command of Claude Code's prompt: a slash command, or a shell command after "!".
-const isCommand = (text) => text.startsWith("/") || text.startsWith("! ");
-
 export const historyOf = (rows) =>
-  rows.filter((row) => row.kind === "user" && row.text.trim() !== "" && !isCommand(row.text)).map((row) => row.text)
+  rows.filter((row) => row.kind === "user" && !row.command && row.text.trim() !== "").map((row) => row.text)
     .filter((text, i, all) => text !== all[i - 1]);
-
-const hexOf = (n, digits) => n.toString(16).padStart(digits, "0").slice(-digits);
-export const messageId = () => `m${hexOf(Date.now(), 12)}${hexOf(Math.floor(Math.random() * 0x100000000), 8)}${hexOf(Math.floor(Math.random() * 0x100000000), 8)}`;
 
 export class Field {
   constructor(chat, cx) {
     this.chat = chat;
     this.input = TextareaState.new({ placeholder: FIELD_TEXT.placeholder });
     this.input.set_auto_grow(1, FIELD_ROWS);
-    this.before = "";
-    this.now = "";
     this.recalled = null;
     this.outbox = [];
     this.problem = "";
-    this.input.on("change", (_e, cx) => this.edited(cx));
-    // A plain Enter or Ctrl+Enter gets here only where FIELD_KEYS are
-    // missing (dropped by a load of keys.json), after herdr put a line break
-    // in place of each selection and told "change".
-    this.input.on("submit", (e, cx) => {
-      if (e?.shift) return;
-      this.now = this.before;
-      this.bindKeys(cx);
-      if (!takeBackEnter(this.input, this.before)) {
+    this.keysProblem = "";
+    this.enter = enterFallback(this.input, {
+      rebind: (cx) => this.bindKeys(cx),
+      enter: (cx) => this.send(false, cx),
+      enterNow: (cx) => this.send(true, cx),
+      rebound: (cx) => {
         this.problem = FIELD_TEXT.rebound;
-        return cx.notify();
-      }
-      this.send(Boolean(e?.secondary), cx);
+        cx.notify();
+      },
+      changed: (cx) => this.edited(cx),
     });
+    this.input.on("submit", (e, cx) => this.enter.submit(e, cx));
     this.bindKeys(cx);
   }
 
   bindKeys(cx) {
     try {
       const count = cx.bind_keys(FIELD_KEYS);
-      if (count !== FIELD_KEYS.length) this.problem = FIELD_TEXT.notBound(`${count} von ${FIELD_KEYS.length} gebunden`);
+      this.keysProblem = count === FIELD_KEYS.length ? "" : FIELD_TEXT.notBound(`${count} von ${FIELD_KEYS.length} gebunden`);
     } catch (e) {
-      this.problem = FIELD_TEXT.notBound(String(e?.message ?? e));
+      this.keysProblem = FIELD_TEXT.notBound(String(e?.message ?? e));
     }
   }
 
   setText(text) {
     this.input.set_value(text);
     this.input.set_selected_range({ start: text.length, end: text.length });
-    this.before = this.now = text;
+    this.enter.reset(text);
   }
 
   edited(cx) {
-    this.before = this.now;
-    this.now = this.input.value();
-    if (this.recalled && this.now !== this.recalled.text) this.recalled = null;
+    if (this.recalled && this.input.value() !== this.recalled.text) this.recalled = null;
     cx.notify();
   }
 
@@ -238,7 +283,7 @@ export class Field {
     }
     this.recalled = null;
     this.setText("");
-    this.post({ id: messageId(), text }, now, cx);
+    this.post({ id: freshId("m"), text }, now, cx);
   }
 
   post({ id, text }, now, cx) {
@@ -279,8 +324,13 @@ export class Field {
     if (ids.size) this.outbox = this.outbox.filter((m) => !ids.has(m.id));
   }
 
-  forget() {
+  // Not sent again: the next helper process may serve another conversation (/clear, /resume).
+  reclaim(served) {
+    const lost = [...served.filter((m) => m.state === "failed"), ...this.outbox.filter((m) => m.state === "failed" || !m.acked)];
     this.outbox = [];
+    if (!lost.length) return;
+    this.recalled = null;
+    this.setText([...new Set(lost.map((m) => m.text)), this.input.value()].filter((text) => text.trim() !== "").join("\n\n"));
   }
 
   rowsBeside(ids) {
@@ -297,12 +347,17 @@ export class Field {
     return h_flex().id(`campfire-message-${m.id}`).w_full().gap(10).items_center().px(10).py(6).rounded(8).bg(t.raised)
       .child(div().flex_none().text_size(12).text_color(t.muted).child(queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? "")))
       .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).truncate().child(m.text.split("\n")[0]))
-      .child(fieldButton(t, `campfire-message-${m.id}-button`, queued ? FIELD_TEXT.sendNow : FIELD_TEXT.resend, false, (cx) =>
-        queued ? this.sendNow(m.id, cx) : this.post(m, false, cx)));
+      .child(button(t, `campfire-message-${m.id}-button`, queued ? FIELD_TEXT.sendNow : FIELD_TEXT.resend, false, (cx) =>
+        queued ? this.sendNow(m.id, cx) : this.post(m, false, cx)).flex_none());
   }
 
-  draw(t, { messages, working, column, padding }) {
+  draw(t, { messages, unstopped, working, column, padding }) {
     const waiting = this.waiting(messages);
+    const problems = [
+      ["campfire-field-problem", this.problem],
+      ["campfire-field-unstopped", unstopped && FIELD_TEXT.notStopped(unstopped)],
+      ["campfire-field-keys", this.keysProblem],
+    ].filter(([, text]) => text);
     const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .on_action(FIELD_ACTIONS.send, (_e, cx) => (cx.stop_propagation(), this.send(false, cx)))
@@ -314,22 +369,13 @@ export class Field {
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
         .children(waiting.map((m) => this.message(m, t)))
-        .when(Boolean(this.problem), (el) => el.child(div().id("campfire-field-problem").text_size(12).text_color(t.muted).child(this.problem)))
+        .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(h_flex().w_full().gap(8).items_end()
           .child(box)
-          .child(working
-            ? fieldButton(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
-            : fieldButton(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(false, cx)))));
+          .child((working
+            ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
+            : button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(false, cx))).flex_none())));
   }
-}
-
-function fieldButton(t, id, label, primary, action) {
-  return div().id(id).flex_none().px(12).py(7).rounded(6).text_size(12).cursor_pointer()
-    .bg(primary ? t.solid : t.raised)
-    .text_color(primary ? t.solid_foreground : t.foreground)
-    .hover((s) => s.bg(primary ? t.accent : t.hover))
-    .on_click((_e, cx) => action(cx))
-    .child(label);
 }
 
 // ==== src/campfire/pair.js ====
@@ -589,9 +635,6 @@ async function labelFailure(terminal, labels) {
   return ran.code === 0 ? "" : firstLine(ran.stderr || ran.stdout) || `hc label endete mit ${ran.code}`;
 }
 
-const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const freshId = () => `s${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
-
 export class PairKeeper {
   constructor(terminal, startOf) {
     this.terminal = terminal;
@@ -631,7 +674,7 @@ export class PairKeeper {
       let apart = false;
       try {
         const done = await editTidied((doc) => {
-          const made = pairIn(doc, this.terminal, view, freshId());
+          const made = pairIn(doc, this.terminal, view, freshId("s"));
           pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
           apart = apartIn(doc, this.terminal);
           return (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;
@@ -1263,6 +1306,27 @@ export function chatSettings(read, name) {
 
 export const unzoomed = (px) => px / (Number(settings()?.zoom) || 1);
 
+// ==== lib/spans.js ====
+
+export function spanStarts(lengths, gap, pad = 0) {
+  const starts = [];
+  let at = pad;
+  for (const length of lengths) {
+    starts.push(at);
+    at += length + gap;
+  }
+  return { starts, content: lengths.length ? at - gap : pad };
+}
+
+// herdr runs a scroll_to_item at its next frame: until the handle has moved from
+// where it stood (`s.revealed.from`), the list stands where that scroll goes
+// (`s.revealed.to`).
+export function scrolledOffset(s, offset) {
+  if (s.revealed?.from === offset) return s.revealed.to;
+  s.revealed = null;
+  return offset;
+}
+
 // ==== src/campfire/main.js ====
 
 export const COLUMN = 760;
@@ -1293,7 +1357,7 @@ export const NOTICES = {
   ...PAIR_NOTICES,
 };
 
-const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [] };
+const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0, messages: [], unstopped: "" };
 const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {
@@ -1347,7 +1411,7 @@ export default class Campfire extends View {
     this.lastOffset = 0;
     this.scroll = VirtualListScrollHandle.new();
     this.sizes = [];
-    this.leftEnd = null;
+    this.keyScroll = { revealed: null };
     this.listFocus = cx.focus_handle();
     this.field = new Field(this, cx);
     this.followCommands(cx);
@@ -1460,9 +1524,9 @@ export default class Campfire extends View {
     this.saved = rows;
     this.savedDropped = dropped;
     this.version = version;
+    this.field.reclaim(this.live.messages);
     this.live = live;
     this.polling = 0;
-    this.field.forget();
     this.flipped = new Set();
     this.heights = {};
     this.lastHeight = {};
@@ -1561,7 +1625,7 @@ export default class Campfire extends View {
   sent(cx) {
     this.takeRows();
     this.follow = true;
-    this.leftEnd = null;
+    this.keyScroll.revealed = null;
     this.scroll.scroll_to_bottom();
     cx.notify();
   }
@@ -1577,20 +1641,13 @@ export default class Campfire extends View {
     cx.notify();
   }
 
-  itemAt(y) {
-    let top = 0;
-    for (let i = 0; i < this.sizes.length; i++) {
-      if (top + this.sizes[i] > y) return { index: i, top };
-      top += this.sizes[i];
-    }
-    return { index: Math.max(0, this.sizes.length - 1), top: Math.max(0, top - (this.sizes.at(-1) ?? 0)) };
+  itemAt(starts, y) {
+    const found = starts.findIndex((top, i) => top + this.sizes[i] > y);
+    const index = found < 0 ? Math.max(0, starts.length - 1) : found;
+    return { index, top: starts[index] ?? 0 };
   }
 
-  topOf(index) {
-    return this.sizes.slice(0, index).reduce((sum, size) => sum + size, 0);
-  }
-
-  // herdr's list scrolls to an item, not by pixels: each key brings an item's top to the top.
+  // herdr's list scrolls to an item, not by pixels: each key but End brings an item's top to the top.
   listKey(e, cx) {
     const mod = e.modifiers ?? {};
     if (!LIST_KEYS.has(e.key) || mod.control || mod.alt || mod.platform || mod.shift || !this.sizes.length) return;
@@ -1598,34 +1655,30 @@ export default class Campfire extends View {
     const at = this.scroll.offset().y;
     if (e.key === "end") {
       this.follow = true;
-      this.leftEnd = null;
+      this.keyScroll.revealed = null;
       this.scroll.scroll_to_bottom();
       return cx.notify();
     }
-    const here = this.itemAt(at);
+    const { starts } = spanStarts(this.sizes, 0);
+    const here = this.itemAt(starts, at);
     const page = this.scroll.viewport_size().height;
     let index;
     if (e.key === "home") index = 0;
     else if (e.key === "up") index = here.top < at ? here.index : here.index - 1;
     else if (e.key === "down") index = here.index + 1;
-    else if (e.key === "pageup") index = this.itemAt(Math.max(0, at - page)).index;
-    else index = this.itemAt(at + page).index;
+    else if (e.key === "pageup") index = this.itemAt(starts, Math.max(0, at - page)).index;
+    else index = this.itemAt(starts, at + page).index;
     index = Math.max(0, Math.min(index, this.sizes.length - 1));
-    if (this.topOf(index) < at) {
+    if (starts[index] < at) {
       this.follow = false;
-      this.leftEnd = at;
+      this.keyScroll.revealed = { from: at, to: starts[index] };
     }
     this.scroll.scroll_to_item(index, "top");
     cx.notify();
   }
 
   trackFollow() {
-    const at = this.scroll.offset().y;
-    // Until herdr has scrolled up as a key asked, the list is still at its end and must not follow.
-    if (this.leftEnd !== null) {
-      if (at === this.leftEnd) return;
-      this.leftEnd = null;
-    }
+    const at = scrolledOffset(this.keyScroll, this.scroll.offset().y);
     if (at + this.scroll.viewport_size().height >= this.scroll.content_size().height - 2) this.follow = true;
     else if (at < this.lastOffset - 4) this.follow = false;
     this.lastOffset = at;
@@ -1760,6 +1813,6 @@ export default class Campfire extends View {
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, { messages: this.live.messages, working: this.working(), column: COLUMN, padding: LIST_PADDING })));
+      .when(ready, (el) => el.child(this.field.draw(t, { messages: this.live.messages, unstopped: this.live.unstopped, working: this.working(), column: COLUMN, padding: LIST_PADDING })));
   }
 }

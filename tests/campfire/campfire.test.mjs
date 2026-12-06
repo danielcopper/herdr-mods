@@ -164,7 +164,6 @@ function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVE
     "TextareaState.new": (opts) => (host.field = textarea(host, opts)),
     "Textarea.new": (state) => Object.assign(element("textarea"), { state }),
     keyboard: null,
-    // nextCommand waits until a test calls command().
     nextCommand: () => {
       host.commandWait = deferred();
       return host.commandWait.promise;
@@ -224,14 +223,13 @@ const PAIRED = "campfire.paired";
 const asked = (call) => `${call.url} ${call.options.headers[TOKEN_HEADER]}`;
 const askOf = (address) => address.replace("#", `${PATH} `);
 
-// A cx whose focus handle gives the conversation the keyboard (host.keyboard "list").
 const chatCx = (options = {}) => fakeCx({ focusHandle: () => ({ focus: () => (globalThis.__chatHost.keyboard = "list") }), ...options });
 
 async function openChat(options = {}) {
   const host = fakeHost({ labels: { [LABEL]: ADDRESS }, ...options });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = chatCx();
+  const cx = chatCx(options.cx);
   view.init(host.copyProps, cx);
   await settle();
   return { view, cx, host };
@@ -1611,14 +1609,10 @@ test("once the chat has shown its terminal for a helper process gone, a swap bac
   assert.equal(written(host).length, 1);
 });
 
-// ---- The text field ----
-
 const ORIGIN = ADDRESS.split("#")[0];
 const TOKEN = ADDRESS.split("#")[1];
 const { waiting: WAITING_MESSAGE, sent: SENT_MESSAGE } = SENT_MESSAGES;
-// The recorded answers with the id the chat gave a message in place of the recorded one.
 const withId = (served, recorded, given) => JSON.parse(JSON.stringify(served).replaceAll(recorded, given));
-// The POST requests to the helper process, as [path, body], each with the token in its header.
 function posted(host) {
   const posts = host.calls.filter((c) => c.options?.method === "POST");
   for (const p of posts) assert.equal(p.options.headers[TOKEN_HEADER], TOKEN);
@@ -1641,12 +1635,13 @@ test("Enter sends the field's text to the helper process as it is, with an id of
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
   assert.deepEqual(cx.bound, chat.FIELD_KEYS);
+  assert.deepEqual(cx.bound.find((k) => k.keystroke === "enter"), { keystroke: "enter", action: "campfire_send", context: "CampfireField > Input" });
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.send);
   await settle();
   assert.equal(host.field.value(), "");
   const id = lastSentId(host);
-  assert.match(id, /^m[0-9a-f]{28}$/);
+  assert.match(id, /^m[0-9a-f]{32}$/);
   assert.deepEqual(posted(host), [["/send", { id, text: SENT_MESSAGE.text }]]);
   assert.equal(shown(view).at(-1), SENT_MESSAGE.text);
   await host.answer(ok("{}"));
@@ -1764,7 +1759,7 @@ test("the up arrow in the empty field brings back the person's last message, aga
   act(view, cx, chat.FIELD_ACTIONS.older);
   act(view, cx, chat.FIELD_ACTIONS.newer);
   assert.equal(host.field.value(), "");
-  assert.deepEqual(chat.historyOf([{ kind: "user", text: "/clear" }, { kind: "user", text: "! ls" }, { kind: "user", text: "Hallo" }, { kind: "user", text: "Hallo" }, { kind: "answer", text: "Hi" }]), ["Hallo"]);
+  assert.deepEqual(chat.historyOf([{ kind: "user", text: "/clear", command: true }, { kind: "user", text: "! ls", command: true }, { kind: "user", text: "Hallo" }, { kind: "user", text: "Hallo" }, { kind: "answer", text: "Hi" }]), ["Hallo"]);
 });
 
 test("Esc in the field gives the conversation the keyboard, where the arrow keys, Page Up and Down, Home and End scroll it; up leaves the end, so new text does not pull it back", async () => {
@@ -1786,6 +1781,11 @@ test("Esc in the field gives the conversation the keyboard, where the arrow keys
   assert.ok(key("up"));
   assert.deepEqual(host.scrolledTo.at(-1), [at, "top"], "the item cut at the top comes whole");
   assert.equal(view.follow, false);
+  const bottomBefore = host.scrolledToBottom;
+  await cx.tick();
+  assert.ok(view.render());
+  assert.equal(view.follow, false, "still at the end until herdr has scrolled up, the list does not follow");
+  assert.equal(host.scrolledToBottom, bottomBefore);
   assert.ok(key("pageup"));
   assert.deepEqual(host.scrolledTo.at(-1), [Math.floor((host.scroll.y - 200) / 52), "top"]);
   assert.ok(key("home"));
@@ -1859,4 +1859,60 @@ test("a message the helper process serves to a poll that started before it took 
   await host.answer(ok("{}"));
   await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sending, WAITING_MESSAGE.id, id))));
   assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+});
+
+test("Enter in a field of only blanks and line breaks sends nothing and keeps the text", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.field.type("  \n ", cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), "  \n ");
+});
+
+test("a stop campfire-claude could not carry out shows its reason above the field", async () => {
+  const live = await liveChat();
+  const { view } = live;
+  const reason = "campfire-claude kennt die laufende Antwort nicht";
+  await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, unstopped: reason } });
+  assert.equal(textOf(byId(view.render(), "campfire-field-unstopped")), `Die Antwort hält nicht an: ${reason}`);
+  await polled(live, LIVE_ANSWER.served.thinking);
+  assert.equal(byId(view.render(), "campfire-field-unstopped"), null);
+});
+
+test("when the terminal's helper process changes, the messages the old one did not take or could not send go back in the field, not to the new one", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  const failed = { id: "m-failed", text: "Nicht angekommen.", state: "failed", reason: "a hook refused it" };
+  await polled(live, { ...SENT_MESSAGES.served.stopped, live: { ...SENT_MESSAGES.served.stopped.live, messages: [failed] } }, false);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(SENT_MESSAGES.served.stopped) });
+  await settle();
+  assert.equal(host.field.value(), `${failed.text}\n\n${SENT_MESSAGE.text}`);
+  assert.equal(byId(view.render(), `campfire-message-${failed.id}`), null);
+  assert.deepEqual(posted(host).map(([path]) => path), ["/send"]);
+});
+
+test("keys herdr did not bind are named below the field until they are bound, whatever is sent meanwhile", async () => {
+  let missing = 1;
+  const live = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - missing } }, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  const unbound = "Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 4 von 5 gebunden";
+  assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  await host.answer(ok("{}"));
+  assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
+  missing = 0;
+  host.field.type(WAITING_MESSAGE.text, cx);
+  host.field.enter(cx);
+  await settle();
+  assert.equal(byId(view.render(), "campfire-field-keys"), null);
 });

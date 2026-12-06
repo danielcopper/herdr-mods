@@ -8,7 +8,8 @@ import { savedTable, tableFromSaved, tableLines, tableNav, tableValue, tableWarn
 import { itemSessions } from "../../sessions.js";
 import { tellOutcomes } from "../../actions/write.js";
 import { unclearAssignLines } from "../../actions/assign.js";
-import { clampOffset, spanStarts, thumbOf } from "../../scroll.js";
+import { clampOffset, thumbOf } from "../../scroll.js";
+import { spanStarts } from "../../../../lib/spans.js";
 import { linesLeftBand, scrollToLine, windowedLines, windowedState } from "../band.js";
 import { ROW_BORDER, ROW_GAP, ROW_PAD, groupHead, labelChip, limitNote, listRow, sessionChip, shownOf, sideMove, thumbLook, toneChip, typeChip, typeLine } from "../helpers.js";
 import { unzoomed } from "../../../../lib/zoom.js";

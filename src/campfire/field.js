@@ -1,11 +1,12 @@
 import { div } from "gpui-kit";
 import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { NOW_PATH, SEND_PATH, STOP_PATH } from "./conversation.js";
-import { takeBackEnter } from "../../lib/enter.js";
+import { freshId } from "./ids.js";
+import { button } from "../../lib/button.js";
+import { REBOUND, enterFallback } from "../../lib/enter.js";
 
 export const FIELD_ROWS = 8;
 export const FIELD_CONTEXT = "CampfireField";
-// Only while the field is empty or holds an unedited recalled message do the arrow keys recall; else they move the cursor.
 export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
   send: "campfire_send",
@@ -32,66 +33,54 @@ export const FIELD_TEXT = {
   notConnected: "campfire-claude meldet sich nicht",
   notSentNow: (reason) => `Nicht jetzt gesendet: ${reason}`,
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
-  rebound: "Tasten neu gebunden – bitte Enter noch einmal",
+  rebound: REBOUND,
   notBound: (reason) => `Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
 };
 
-// The field sends no command of Claude Code's prompt: a slash command, or a shell command after "!".
-const isCommand = (text) => text.startsWith("/") || text.startsWith("! ");
-
 export const historyOf = (rows) =>
-  rows.filter((row) => row.kind === "user" && row.text.trim() !== "" && !isCommand(row.text)).map((row) => row.text)
+  rows.filter((row) => row.kind === "user" && !row.command && row.text.trim() !== "").map((row) => row.text)
     .filter((text, i, all) => text !== all[i - 1]);
-
-const hexOf = (n, digits) => n.toString(16).padStart(digits, "0").slice(-digits);
-export const messageId = () => `m${hexOf(Date.now(), 12)}${hexOf(Math.floor(Math.random() * 0x100000000), 8)}${hexOf(Math.floor(Math.random() * 0x100000000), 8)}`;
 
 export class Field {
   constructor(chat, cx) {
     this.chat = chat;
     this.input = TextareaState.new({ placeholder: FIELD_TEXT.placeholder });
     this.input.set_auto_grow(1, FIELD_ROWS);
-    this.before = "";
-    this.now = "";
     this.recalled = null;
     this.outbox = [];
     this.problem = "";
-    this.input.on("change", (_e, cx) => this.edited(cx));
-    // A plain Enter or Ctrl+Enter gets here only where FIELD_KEYS are
-    // missing (dropped by a load of keys.json), after herdr put a line break
-    // in place of each selection and told "change".
-    this.input.on("submit", (e, cx) => {
-      if (e?.shift) return;
-      this.now = this.before;
-      this.bindKeys(cx);
-      if (!takeBackEnter(this.input, this.before)) {
+    this.keysProblem = "";
+    this.enter = enterFallback(this.input, {
+      rebind: (cx) => this.bindKeys(cx),
+      enter: (cx) => this.send(false, cx),
+      enterNow: (cx) => this.send(true, cx),
+      rebound: (cx) => {
         this.problem = FIELD_TEXT.rebound;
-        return cx.notify();
-      }
-      this.send(Boolean(e?.secondary), cx);
+        cx.notify();
+      },
+      changed: (cx) => this.edited(cx),
     });
+    this.input.on("submit", (e, cx) => this.enter.submit(e, cx));
     this.bindKeys(cx);
   }
 
   bindKeys(cx) {
     try {
       const count = cx.bind_keys(FIELD_KEYS);
-      if (count !== FIELD_KEYS.length) this.problem = FIELD_TEXT.notBound(`${count} von ${FIELD_KEYS.length} gebunden`);
+      this.keysProblem = count === FIELD_KEYS.length ? "" : FIELD_TEXT.notBound(`${count} von ${FIELD_KEYS.length} gebunden`);
     } catch (e) {
-      this.problem = FIELD_TEXT.notBound(String(e?.message ?? e));
+      this.keysProblem = FIELD_TEXT.notBound(String(e?.message ?? e));
     }
   }
 
   setText(text) {
     this.input.set_value(text);
     this.input.set_selected_range({ start: text.length, end: text.length });
-    this.before = this.now = text;
+    this.enter.reset(text);
   }
 
   edited(cx) {
-    this.before = this.now;
-    this.now = this.input.value();
-    if (this.recalled && this.now !== this.recalled.text) this.recalled = null;
+    if (this.recalled && this.input.value() !== this.recalled.text) this.recalled = null;
     cx.notify();
   }
 
@@ -123,7 +112,7 @@ export class Field {
     }
     this.recalled = null;
     this.setText("");
-    this.post({ id: messageId(), text }, now, cx);
+    this.post({ id: freshId("m"), text }, now, cx);
   }
 
   post({ id, text }, now, cx) {
@@ -164,8 +153,13 @@ export class Field {
     if (ids.size) this.outbox = this.outbox.filter((m) => !ids.has(m.id));
   }
 
-  forget() {
+  // Not sent again: the next helper process may serve another conversation (/clear, /resume).
+  reclaim(served) {
+    const lost = [...served.filter((m) => m.state === "failed"), ...this.outbox.filter((m) => m.state === "failed" || !m.acked)];
     this.outbox = [];
+    if (!lost.length) return;
+    this.recalled = null;
+    this.setText([...new Set(lost.map((m) => m.text)), this.input.value()].filter((text) => text.trim() !== "").join("\n\n"));
   }
 
   rowsBeside(ids) {
@@ -182,12 +176,17 @@ export class Field {
     return h_flex().id(`campfire-message-${m.id}`).w_full().gap(10).items_center().px(10).py(6).rounded(8).bg(t.raised)
       .child(div().flex_none().text_size(12).text_color(t.muted).child(queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? "")))
       .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).truncate().child(m.text.split("\n")[0]))
-      .child(fieldButton(t, `campfire-message-${m.id}-button`, queued ? FIELD_TEXT.sendNow : FIELD_TEXT.resend, false, (cx) =>
-        queued ? this.sendNow(m.id, cx) : this.post(m, false, cx)));
+      .child(button(t, `campfire-message-${m.id}-button`, queued ? FIELD_TEXT.sendNow : FIELD_TEXT.resend, false, (cx) =>
+        queued ? this.sendNow(m.id, cx) : this.post(m, false, cx)).flex_none());
   }
 
-  draw(t, { messages, working, column, padding }) {
+  draw(t, { messages, unstopped, working, column, padding }) {
     const waiting = this.waiting(messages);
+    const problems = [
+      ["campfire-field-problem", this.problem],
+      ["campfire-field-unstopped", unstopped && FIELD_TEXT.notStopped(unstopped)],
+      ["campfire-field-keys", this.keysProblem],
+    ].filter(([, text]) => text);
     const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .on_action(FIELD_ACTIONS.send, (_e, cx) => (cx.stop_propagation(), this.send(false, cx)))
@@ -199,20 +198,11 @@ export class Field {
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
         .children(waiting.map((m) => this.message(m, t)))
-        .when(Boolean(this.problem), (el) => el.child(div().id("campfire-field-problem").text_size(12).text_color(t.muted).child(this.problem)))
+        .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(h_flex().w_full().gap(8).items_end()
           .child(box)
-          .child(working
-            ? fieldButton(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
-            : fieldButton(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(false, cx)))));
+          .child((working
+            ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
+            : button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(false, cx))).flex_none())));
   }
-}
-
-function fieldButton(t, id, label, primary, action) {
-  return div().id(id).flex_none().px(12).py(7).rounded(6).text_size(12).cursor_pointer()
-    .bg(primary ? t.solid : t.raised)
-    .text_color(primary ? t.solid_foreground : t.foreground)
-    .hover((s) => s.bg(primary ? t.accent : t.hover))
-    .on_click((_e, cx) => action(cx))
-    .child(label);
 }
