@@ -735,3 +735,30 @@ test("a stop the mod could not carry out is served with its reason until the nex
   report(address, [{ type: "end", turn: "t1", at: 1000 }]);
   assert.equal(get(address).body.live.unstopped, undefined);
 });
+
+test("a stop that stopped nothing is no longer served once the session is idle, nor one the mod reports while it is idle", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "busy" }]);
+  ask(address, { path: "/stop", body: {} });
+  report(address, [{ type: "unstopped", reason: "campfire-claude kennt die laufende Antwort nicht" }]);
+  assert.equal(get(address).body.live.unstopped, "campfire-claude kennt die laufende Antwort nicht");
+  report(address, [{ type: "state", state: "idle" }]);
+  assert.equal(get(address).body.live.unstopped, undefined);
+  ask(address, { path: "/stop", body: {} });
+  report(address, [{ type: "unstopped", reason: "campfire-claude kennt die laufende Antwort nicht" }]);
+  assert.equal(get(address).body.live.unstopped, undefined);
+});
+
+test("a message the mod has sent stays the person's row when a hello no longer names it among the ones it holds", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "idle" }]);
+  ask(address, { path: "/send", body: waiting });
+  report(address, [{ type: "sent", id: waiting.id }]);
+  report(address, [{ type: "hello", state: "busy" }]);
+  const { live } = get(address).body;
+  assert.deepEqual(live.rows, [{ id: waiting.id, kind: "user", text: waiting.text }]);
+  assert.equal(live.messages, undefined);
+});

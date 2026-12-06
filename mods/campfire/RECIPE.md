@@ -143,8 +143,8 @@ shows; a chat the swap opens shows the chat.
   one campfire-claude no longer holds. When the terminal's helper process changes (`/clear`, `/resume`, a restart), a
   message the old one had not taken or could not send goes back into the field, not to the new one. "Stopp" ends the
   conversation's running turn with `$.turn.abort`, never a sub-agent's; a stop that stops nothing shows its reason above
-  the field. Such a message expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's
-  prompt.
+  the field until the session is idle. Such a message expands no `@` file mentions and no pasted images, and the
+  terminal shows it as a plugin's prompt.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it

@@ -36,7 +36,8 @@
 // there are any, messages: [{ id, text, state }], each a message the mod
 // holds until the session is idle ("queued") or could not send ("failed",
 // with its reason); and unstopped, the reason the last stop asked for did not
-// stop the running answer, until a turn ends or the next stop is asked for.
+// stop the running answer, while the session is not idle, until a turn ends
+// or the next stop is asked for.
 // Where it cannot read the transcript, 500 { error }, the error also on
 // stderr.
 
@@ -461,12 +462,13 @@ class Live {
     if (e?.type === "hello" || e?.type === "state") {
       if (e.type === "hello") this.connected = true;
       if (STATES.has(e.state)) this.status = e.state;
+      if (this.status === "idle") this.unstopped = null;
       if (e.type === "hello") this.held(Array.isArray(e.queued) ? e.queued : [], rows);
       return;
     }
     if (MESSAGE_EVENTS.has(e?.type) && isText(e.id)) return this.told(e, rows);
     if (e?.type === "unstopped") {
-      this.unstopped = isText(e.reason) ? e.reason : "";
+      if (this.status !== "idle") this.unstopped = isText(e.reason) ? e.reason : "";
       return;
     }
     if (e?.type === "end") {
