@@ -78,13 +78,27 @@ _Avoid_: spinner, loader
 
 **Text field** ("Nachricht an Claude Code"):\
 The field below the conversation that sends a message to the session through the helper process and campfire-claude,
-which submits it as the person's own words; "Senden" beside it, or "Stopp", which ends the running answer.\
+which submits it as the person's own words: Enter to the steer lane, Ctrl+X Enter to the queue lane, and Ctrl+Enter
+sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden" beside it, or
+"Stopp", which ends the running answer, also while it waits on the person.\
 _Avoid_: input, prompt box
 
+**Lane** (steer, queue):\
+Where a message from the text field goes: `steer`, into the running answer after the tool calls under way, or a turn of
+its own while the session is idle; `queue`, held by campfire-claude until the session is idle. Named as opencode and pi
+name them (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`).\
+_Avoid_: now, later, follow-up
+
 **Queued message** ("Wartet"):\
-A message sent from the text field while the session works, which campfire-claude holds until the session is idle; it
-stands above the text field, and "Jetzt senden" sends it into the running answer.\
+A message sent from the text field to the queue lane, which campfire-claude holds until the session is idle; it stands
+above the text field with "Jetzt senden" (to the steer lane), "Zurück ins Feld" and "Verwerfen". When the terminal's
+conversation changes, it goes to neither conversation but back into the text field.\
 _Avoid_: pending message, draft
+
+**Capabilities**:\
+The verbs (`send`, `stop`, `take back`, `discard`) and lanes a helper process names as the ones its agent's mod carries
+out; the chat offers only those.\
+_Avoid_: features, permissions
 
 **campfire's settings file**:\
 `~/.config/herdr-app/campfire/settings.json`, this machine's alone; what it holds: `mods/campfire/RECIPE.md`,
@@ -93,8 +107,7 @@ _Avoid_: pending message, draft
 **Helper process**:\
 The process campfire-claude starts with an interactive Claude Code session in a herdr terminal and ends with it; it
 serves the session's conversation on `127.0.0.1` and names its address and token in the terminal's label `campfire`, and
-takes the chat's messages and stops, which campfire-claude submits as the person's words or carries out on the running
-answer.\
+takes the chat's verbs (send, stop, take back, discard), which campfire-claude carries out on the session.\
 _Avoid_: server, daemon, sidecar
 
 **Recorded sequence**:\

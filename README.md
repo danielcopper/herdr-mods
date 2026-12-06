@@ -769,12 +769,12 @@ start holds it, or the file's whole `start`; the rest of `sources.azure` is read
 campfire shows the conversation of a Claude Code session in a herdr terminal as a chat in the terminal's place, the two
 a pair that swaps in place: your messages as bubbles, the answers' text as Markdown, an answer and the thinking before
 it as they are written (a thinking's text only where Claude Code's settings set `showThinkingSummaries` to `true`), and
-a small fire while the session works, with a text field below it that sends your messages to the session, holds them
-while it works, sends one into the running answer and stops the answer; tool steps and images come later. It reads no
-session files itself: the Claude Code mod campfire-claude starts a helper process with each interactive Claude Code
-session in a herdr terminal, which serves the session's conversation on `127.0.0.1` and writes its address and a token
-into the terminal's label `campfire`; the chat asks that address with herdr's `fetch`, the token in a request header,
-and hands it the messages you send, which campfire-claude submits to the session as your own words.
+a small fire while the session works, with a text field below it that sends your messages into the running answer or
+holds them until the session is idle, and stops the answer; tool steps and images come later. It reads no session files
+itself: the Claude Code mod campfire-claude starts a helper process with each interactive Claude Code session in a herdr
+terminal, which serves the session's conversation on `127.0.0.1` and writes its address and a token into the terminal's
+label `campfire`; the chat asks that address with herdr's `fetch`, the token in a request header, and hands it the
+messages you send, which campfire-claude submits to the session as your own words.
 
 campfire is in beta: what it shows and how it behaves may still change between releases.
 
