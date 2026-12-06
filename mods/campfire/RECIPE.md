@@ -112,14 +112,15 @@ shows; a chat the swap opens shows the chat.
   herdr has not written it 150 ms after `close()` began, `close()` stops reading and a notification says so, inside the
   250 ms herdr gives `close()` where the read under way takes less than the 100 ms left (not yet measured on a device);
   the terminal then stays hidden until a chat or the swap next writes the document, as it carries `campfire.paired`.
-  herdr calls no `close()` for a chat in a tab not shown: its terminal stays hidden until then too. On herdr's quit the
-  chat's pane is still there, and the pair stays as it is. When the session ends (`/exit`, a logout, or campfire-claude
-  turned off), campfire-claude closes the chat with `herdr-app do pane.close` and frees the label, also where herdr no
-  longer has that pane. `/clear`, `/resume` and the reason `other` keep the chat; `other` is a restart inside the
-  process, and also a SIGINT, SIGTERM or SIGHUP: after a SIGHUP the terminal's pane goes and the chat follows it, after
-  the others the chat shows its terminal once the helper process has been gone 10 seconds. Where herdr cannot close the
-  chat, the label stays, and the chat that comes back with herdr serves the terminal's next session. A chat whose
-  terminal's pane is gone (its program ended, or it was killed) closes itself, so no hidden pane stays behind.
+  herdr calls no `close()` for a chat in a tab not shown: its terminal stays hidden until then too, and its label
+  `campfire.chat` stays, so the terminal's next session opens no chat; the swap opens one. On herdr's quit the chat's
+  pane is still there, and the pair stays as it is. When the session ends (`/exit`, a logout, or campfire-claude turned
+  off), campfire-claude closes the chat with `herdr-app do pane.close` and frees the label, also where herdr no longer
+  has that pane. `/clear`, `/resume` and the reason `other` keep the chat; `other` is a restart inside the process, and
+  also a SIGINT, SIGTERM or SIGHUP: after a SIGHUP the terminal's pane goes and the chat follows it, after the others
+  the chat shows its terminal once the helper process has been gone 10 seconds. Where herdr cannot close the chat, the
+  label stays, and the chat that comes back with herdr serves the terminal's next session. A chat whose terminal's pane
+  is gone (its program ended, or it was killed) closes itself, so no hidden pane stays behind.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
