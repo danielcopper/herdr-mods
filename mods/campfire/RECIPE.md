@@ -219,9 +219,9 @@ shows; a chat the swap opens shows the chat.
   device).
 - The field's Enter, Ctrl+X Enter, Ctrl+Enter, Esc and arrow keys are the chat's bindings; a load of herdr's `keys.json`
   drops them. herdr's own Enter then puts a line break in the field first: the chat takes it back, binds its keys again
-  and sends; where it cannot tell the line break from the rest of the text, it asks for Enter once more. Keys herdr did
-  not bind are named above the field until they are bound. herdr's textarea reports Ctrl+Enter apart from Enter
-  (`secondary`); with the bindings dropped, Ctrl+X cuts and the Enter after it steers.
+  and sends; where it cannot tell the line break from the rest of the text, it asks for Enter once more. A line above
+  the field says when herdr bound fewer than all of the field's keys, until it binds them all. herdr's textarea reports
+  Ctrl+Enter apart from Enter (`secondary`); with the bindings dropped, Ctrl+X cuts and the Enter after it steers.
 - Ctrl+X Enter is a two-key binding: gpui holds a Ctrl+X for one second while the Enter may follow, then cuts the
   selection, as its text input binds Ctrl+X. herdr's own keys (`keys.json`) bind no Ctrl+X by default.
 - An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the
