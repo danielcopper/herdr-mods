@@ -1916,3 +1916,33 @@ test("keys herdr did not bind are named above the field until they are bound, wh
   await settle();
   assert.equal(byId(view.render(), "campfire-field-keys"), null);
 });
+
+test("when the terminal's helper process changes, a message the old one took stays out of the field: campfire-claude has it", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  const failed = { id: "m-failed", text: "Nicht angekommen.", state: "failed", reason: "a hook refused it" };
+  await polled(live, { ...SENT_MESSAGES.served.stopped, live: { ...SENT_MESSAGES.served.stopped.live, messages: [failed] } }, false);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const send = host.calls.find((c) => !c.done && c.url.endsWith("/send"));
+  send.done = true;
+  send.resolve({ status: 200, ok: true, url: send.url, text: async () => "{}" });
+  await settle();
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(SENT_MESSAGES.served.stopped) });
+  await settle();
+  assert.equal(host.field.value(), failed.text);
+});
+
+test("a message of the person's that starts with a slash but is no command is brought back by the up arrow", async () => {
+  const typed = { id: "u-etc", kind: "user", text: "/etc/hosts ist leer" };
+  const served = SENT_MESSAGES.served.sentSaved;
+  const { view, cx, host } = await liveChat({}, { ...served, rows: [...served.rows, typed] });
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), typed.text);
+  assert.deepEqual(chat.historyOf([typed, { kind: "user", text: "/clear", command: true }]), [typed.text]);
+});
