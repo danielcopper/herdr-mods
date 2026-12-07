@@ -437,14 +437,15 @@ export class Field {
     cx.spawn(async (cx) => {
       const texts = [];
       let problem = "";
-      for (const m of queued) {
-        const told = await this.chat.tell(VERBS.discard, { id: m.id });
+      const answers = await Promise.all(queued.map((m) => this.chat.tell(VERBS.discard, { id: m.id })));
+      queued.forEach((m, i) => {
+        const told = answers[i];
         if (!told.ok) problem = FIELD_TEXT.notTakenOut(told.reason);
         else if (!told.went) {
           this.gone.add(m.id);
           texts.push(m.text);
         }
-      }
+      });
       const stop = stopping ? await this.stopper.stop(cx) : { ok: true };
       if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
       const together = joined([...texts, text]);
@@ -513,7 +514,7 @@ export class Field {
     this.putBack(returned.filter((m) => !this.reclaimed.has(m.id)).map((m) => m.text));
     if (!this.offers(VERBS.takeBack)) return;
     cx.spawn(async (cx) => {
-      for (const m of returned) await this.chat.tell(VERBS.takeBack, { id: m.id });
+      await Promise.all(returned.map((m) => this.chat.tell(VERBS.takeBack, { id: m.id })));
       this.chat.told(cx);
     });
   }
