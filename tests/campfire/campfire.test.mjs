@@ -1974,23 +1974,6 @@ test("Ctrl+Enter stops by the stop button's rule: also while herdr reports the t
   assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
 });
 
-test("the chat draws again when herdr's report of its terminal turns to working or back, which the helper process may not see", async () => {
-  const { cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
-  await cx.tick();
-  const before = cx.notified;
-  await cx.tick();
-  assert.equal(cx.notified, before, "nothing changed, nothing drawn");
-  host.agentList = [{ address: TERM, status: "blocked" }];
-  await cx.tick();
-  assert.equal(cx.notified, before + 1);
-  host.agentList = [{ address: TERM, status: "working" }];
-  await cx.tick();
-  assert.equal(cx.notified, before + 1, "still running");
-  host.agentList = [{ address: TERM, status: "idle" }];
-  await cx.tick();
-  assert.equal(cx.notified, before + 2);
-});
-
 test('"Stop" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   for (const status of ["idle", "done"]) {

@@ -1632,7 +1632,6 @@ export default class Campfire extends View {
     this.cx = cx;
     this.here = false;
     this.fieldDue = false;
-    this.reportedRunning = false;
     this.followCommands(cx);
     cx.timer.every(WATCH_MS, (cx) => this.watch(cx));
     this.watch(cx);
@@ -1669,13 +1668,6 @@ export default class Campfire extends View {
     if (this.here && focused()?.pane !== this.pair.pane) this.here = false;
   }
 
-  noticeStatus(cx) {
-    const running = this.field.stopper.reportsRunning();
-    if (running === this.reportedRunning) return;
-    this.reportedRunning = running;
-    cx.notify();
-  }
-
   swapOnce(given, cx) {
     this.overlay = given.overlay;
     if (checking()) return;
@@ -1691,7 +1683,6 @@ export default class Campfire extends View {
 
   watch(cx) {
     this.noticeAway();
-    this.noticeStatus(cx);
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;

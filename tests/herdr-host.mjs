@@ -171,7 +171,7 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 // it calls wake(). bind_keys records the bindings in `bound` and gives what
 // `bindKeys` (by default: how many it got) gives or throws; focus_handle
 // gives what `focusHandle` gives; write_to_clipboard keeps its text in
-// `clipboard`; `notified` counts the notify() calls.
+// `clipboard`.
 //
 // herdr's rule for a cx (gpui-kit, crates/shell/src/typings.rs,
 // AsyncContext; scope.rs, with_context): a handler (a key, a click, an
@@ -183,7 +183,7 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 // and look() run, and every spawn, get a lasting one, as does the cx this
 // returns, which init gets.
 export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle = notAvailable("focus_handle"), watchMs } = {}) {
-  const cx = { later: [], every: [], sleeping: [], bound: [], stopped: 0, notified: 0 };
+  const cx = { later: [], every: [], sleeping: [], bound: [], stopped: 0 };
   // A cx for one call; `lasting`: an AsyncContext, which never goes stale.
   const scope = (lasting) => {
     let valid = true;
@@ -211,9 +211,7 @@ export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle =
           return { cancel: () => (cx.every = cx.every.filter((f) => f !== fn)) };
         }),
       },
-      notify: live(() => {
-        cx.notified++;
-      }),
+      notify: live(() => {}),
       stop_propagation: live(() => {
         cx.stopped++;
       }),
