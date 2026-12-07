@@ -69,7 +69,7 @@ credentials.
   changes: a terminal and its chat put into a row of their own, the `hidden` flag set on one of a pair's two, or taken
   off a chat left hidden outside a pair or a terminal so left that carries the label `campfire.paired` or is its own;
   and `hc label` to write the labels `campfire.chat` and `campfire.paired` on its terminal, or clear `campfire.chat`;
-  and `hc keys <terminal> esc` to press Escape in its own terminal for "Stopp", only while herdr reports that terminal
+  and `hc keys <terminal> esc` to press Escape in its own terminal for "Stop", only while herdr reports that terminal
   working or waiting on the person, or, where herdr lists no agent for it, while the helper process says an answer runs;
   at most one Escape a second. It runs herdr's `pane.focus` on the pane a pair shows, `pane.split` from a copy opened as
   an overlay (a chat beside a terminal whose label names a helper process), and `pane.close` on its own pane once its

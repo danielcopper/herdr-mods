@@ -35,14 +35,14 @@ campfire is in beta: what it shows and how it behaves may still change between r
 - Without campfire-claude's reports (an older campfire-claude, or none reached the helper process), a strip at the
   bottom says that live updates are missing; the chat then shows the saved conversation as it changes.
 - Below the conversation the text field, "Nachricht an Claude Code" while it is empty, with "Senden" beside it, or
-  "Stopp" while an answer runs, also while the session waits on you (a permission prompt, a question), and while herdr
+  "Stop" while an answer runs, also while the session waits on you (a permission prompt, a question), and while herdr
   reports the terminal working or waiting on you with no answer running (a question from a Code Mode script that
   outlived its turn). It grows with its text up to 8 lines, then scrolls. A message sent shows as your bubble at once.
   One queued stands above the field as "Wartet" with its first line until the session takes it, then as your bubble; one
   that could not be sent stands there as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins
   Feld" (its text back into the field, before what the field holds) and "Verwerfen". Without campfire-claude's reports
   the field sends nothing and says so above it. The chat offers only what the helper process names in its capabilities:
-  a helper that names none gets no field and no "Stopp".
+  a helper that names none gets no field and no "Stop".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why: no terminal, no helper process of campfire-claude for the
@@ -165,10 +165,10 @@ shows; a chat the swap opens shows the chat.
   conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to neither
   conversation: the new helper process serves them as returned, and the chat puts them back into the field and takes
   them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message the
-  old one had not taken or could not send goes back into the field too, not to the new one. "Stopp" presses Escape in
-  the terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also while the session
-  waits on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog
-  it raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
+  old one had not taken or could not send goes back into the field too, not to the new one. "Stop" presses Escape in the
+  terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also while the session waits
+  on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog it
+  raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
   lists no agent for it, while the helper process says an answer runs), never idle or done, and once per press: the next
   only a second after the last, whatever herdr reports meanwhile. Where herdr does not report the terminal idle within 3
   seconds, a line above the field says the answer did not stop. Where `hc` fails, where the terminal is on another
@@ -202,9 +202,9 @@ shows; a chat the swap opens shows the chat.
   measured off screen, `TextView.markdown` for the answers, `image` for the fire, `Textarea` for the text field with its
   keys bound by `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`,
   `focused` (the overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `agents`
-  (whether its terminal works, for "Stopp"), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
+  (whether its terminal works, for "Stop"), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
   (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and `hc` (below,
-  and `hc keys <terminal> esc` for "Stopp"), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`,
+  and `hc keys <terminal> esc` for "Stop"), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`,
   `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
@@ -257,7 +257,7 @@ shows; a chat the swap opens shows the chat.
   that comes back within that second leaves the keyboard where herdr put it.
 - `$.turn.abort` cancels the turn but leaves a Code Mode script that runs on beyond it (its call returns a receipt
   early, `keptByTurnAbort` in Claude Code 2.1.337's mod types), and the question or permission prompt that script raises
-  later; Escape ends both, hence "Stopp" as a key. `run("terminal.send_key")` needs a view of the terminal, which the
+  later; Escape ends both, hence "Stop" as a key. `run("terminal.send_key")` needs a view of the terminal, which the
   hidden half of a pair lacks; `hc interrupt` also presses Escape at an idle prompt and calls that stopped.
 - At an idle prompt one Escape does nothing visible, but a second within about half a second opens Rewind or clears the
   typed prompt: hence no Escape while herdr reports the terminal idle or done, and never two in a row from the chat. A
@@ -280,7 +280,7 @@ shows; a chat the swap opens shows the chat.
 - A message with several lines, quotes and special characters, sent from the text field, arrives unchanged in a real
   session; one sent with Enter while the session works reaches the running answer; one sent with Ctrl+X, then Enter, or
   Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer;
-  "Stopp" ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter stops the
+  "Stop" ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter stops the
   answer and sends the queued messages and the field's text as one.
 - herdr's leader key and pane switching work while the text field has the keyboard.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

@@ -1913,11 +1913,11 @@ test("Ctrl+Enter while no answer runs sends the field's text at once and stops n
   assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
 });
 
-test('while the session works "Stopp" stands beside the field in place of "Senden" and ends the running answer with Escape in the terminal, as the person\'s own Stop; idle, "Senden" sends', async () => {
+test('while the session works "Stop" stands beside the field in place of "Senden" and ends the running answer with Escape in the terminal, as the person\'s own Stop; idle, "Senden" sends', async () => {
   const live = await liveChat();
   const { view, cx, host } = live;
   assert.equal(byId(view.render(), "campfire-send"), null);
-  assert.equal(textOf(byId(view.render(), "campfire-stop")), "Stopp");
+  assert.equal(textOf(byId(view.render(), "campfire-stop")), "Stop");
   click(view, cx, "campfire-stop");
   await settle();
   assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
@@ -1933,7 +1933,7 @@ test('while the session works "Stopp" stands beside the field in place of "Sende
   assert.equal(host.field.value(), "");
 });
 
-test('"Stopp" stands beside the field also while the session waits on the person, as on a permission prompt', async () => {
+test('"Stop" stands beside the field also while the session waits on the person, as on a permission prompt', async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
   await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, state: "waiting" } }, false);
@@ -1945,7 +1945,7 @@ test('"Stopp" stands beside the field also while the session waits on the person
   assert.deepEqual(posted(host), []);
 });
 
-test('"Stopp" stands beside the field also while herdr reports the terminal working or waiting on the person with no answer running, as when a Code Mode script that outlived its turn asks a question; it presses Escape there', async () => {
+test('"Stop" stands beside the field also while herdr reports the terminal working or waiting on the person with no answer running, as when a Code Mode script that outlived its turn asks a question; it presses Escape there', async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   assert.equal(byId(view.render(), "campfire-stop"), null);
   for (const status of ["working", "blocked"]) {
@@ -1991,7 +1991,7 @@ test("the chat draws again when herdr's report of its terminal turns to working 
   assert.equal(cx.notified, before + 2);
 });
 
-test('"Stopp" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
+test('"Stop" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   for (const status of ["idle", "done"]) {
     host.agentList = [{ address: TERM, status }, { address: "t9", status: "working" }];
@@ -2006,7 +2006,7 @@ test('"Stopp" presses Escape only while herdr reports the terminal working or wa
   assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
 });
 
-test('one Escape per press of "Stopp": the next only a second after the last, whatever herdr reports meanwhile', async () => {
+test('one Escape per press of "Stop": the next only a second after the last, whatever herdr reports meanwhile', async () => {
   const { view, cx, host } = await liveChat();
   const realNow = Date.now;
   let now = 50_000;
@@ -2069,7 +2069,7 @@ test("a terminal herdr reports idle only during the last of the checks after an 
   assert.equal(byId(view.render(), "campfire-field-problem"), null);
 });
 
-test('where hc cannot press Escape, or the terminal is on another machine, "Stopp" goes to campfire-claude, which ends the turn with $.turn.abort', async () => {
+test('where hc cannot press Escape, or the terminal is on another machine, "Stop" goes to campfire-claude, which ends the turn with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   host.hcAnswer = (args) => (args[0] === "keys" ? { code: 1, stdout: "", stderr: "no such terminal" } : undefined);
   click(view, cx, "campfire-stop");
@@ -2088,7 +2088,7 @@ test('where hc cannot press Escape, or the terminal is on another machine, "Stop
   assert.equal(pressedKeys(host).length, 2);
 });
 
-test('where herdr lists no agent for the terminal, the helper process decides: while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field, and while campfire-claude is not connected no "Stopp" shows; where herdr reports the terminal waiting, "Stopp" stands there', async () => {
+test('where herdr lists no agent for the terminal, the helper process decides: while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field, and while campfire-claude is not connected no "Stop" shows; where herdr reports the terminal waiting, "Stop" stands there', async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, host } = live;
   const waiting = (served, more = {}) => ({ ...served, live: { ...served.live, state: "waiting", ...more } });
@@ -2329,7 +2329,7 @@ test('a message whose sending failed in the chat goes back into the field with "
   for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
 });
 
-test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane, Alt+Enter sends nothing and Ctrl+X promises no queueing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stop"; without the queue lane, Alt+Enter sends nothing and Ctrl+X promises no queueing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
   const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
   assert.ok(capabilities);
   const live = await liveChat({}, bare);

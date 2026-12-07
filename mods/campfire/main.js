@@ -261,7 +261,7 @@ export const FIELD_KEYS = [
 export const FIELD_TEXT = {
   placeholder: "Nachricht an Claude Code",
   send: "Senden",
-  stop: "Stopp",
+  stop: "Stop",
   queued: "Wartet",
   steer: "Jetzt senden",
   takeBack: "Zurück ins Feld",
