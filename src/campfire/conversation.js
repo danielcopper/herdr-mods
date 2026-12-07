@@ -30,10 +30,13 @@ const isMessage = (m) =>
 const words = (list) => (Array.isArray(list) ? list.filter((w) => typeof w === "string") : []);
 const SHOWN_CHOICES = new Set(Object.values(APPROVAL_CHOICES));
 const optional = (v) => v === undefined || typeof v === "string";
+const isField = (f) => typeof f?.name === "string" && typeof f.text === "string";
 const isApproval = (a) =>
-  typeof a?.id === "string" && typeof a.tool === "string" && typeof a.command === "string" && [a.description, a.rule, a.agent].every(optional);
-const approvalOf = ({ id, tool, command, description, rule, agent, choices }) => ({
-  id, tool, command, ...(description ? { description } : {}), ...(rule ? { rule } : {}), ...(agent ? { agent } : {}),
+  typeof a?.id === "string" && typeof a.tool === "string" && typeof a.command === "string" && [a.description, a.rule, a.agent].every(optional) &&
+  (a.fields === undefined || (Array.isArray(a.fields) && a.fields.every(isField)));
+const approvalOf = ({ id, tool, command, description, fields, rule, agent, choices }) => ({
+  id, tool, command, ...(description ? { description } : {}), ...(fields?.length ? { fields: fields.map(({ name, text }) => ({ name, text })) } : {}),
+  ...(rule ? { rule } : {}), ...(agent ? { agent } : {}),
   choices: words(choices).filter((c) => SHOWN_CHOICES.has(c) && (c !== APPROVAL_CHOICES.always || rule)),
 });
 const isRow = (row) =>

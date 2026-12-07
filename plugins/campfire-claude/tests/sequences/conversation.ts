@@ -47,11 +47,13 @@
 // choice the chat's reply (`replies`, the body of POST /reply) and the
 // decision the mod returns to the session (`decisions`). `command` is a
 // Bash command of the conversation whose suggestion is a rule saved for the
-// project; `folder` one of a sub-agent the mod saw start (`spawn`, its
-// Agent call), whose suggestion adds a folder and changes the mode, so the
-// second answer adds the folder alone; `edit` a Write whose suggestion
-// only changes the mode; `plain` one without a suggestion, which offers no
-// second answer.
+// project; `folder` one of a sub-agent the session lists (`agent`, as
+// `$.agent.list()` gives it), whose suggestion adds a folder and changes
+// the mode, so the second answer adds the folder alone; `edit` a Write
+// whose suggestion only changes the mode, its content a field below the
+// file; `replace` an Edit, its old and new text in full; `plain` one
+// without a suggestion, which offers no second answer; `other` a tool
+// that is not Claude Code's own, shown as its whole input.
 
 const SESSION_ID = "0b6c1f2e-5a4d-4c3b-9e8f-7a6b5c4d3e2f";
 const base = (uuid: string, parentUuid: string | null) => ({
@@ -397,7 +399,7 @@ const tagCommand = {
   },
 };
 const subAgentFolder = {
-  spawn: { prompt: "Prüfe die Tests in src/.", description: "Tests prüfen", subagentType: "general-purpose", agentId: AGENT_ID },
+  agent: { id: AGENT_ID, description: "Tests prüfen", type: "general-purpose", status: "running" },
   request: {
     tool_name: "Bash",
     tool_input: { command: `cd '${WORK}/src' && touch s1.txt`, description: "Create a sample file" },
@@ -422,8 +424,8 @@ const subAgentFolder = {
 };
 const fileWrite = {
   request: { tool_name: "Write", tool_input: { file_path: `${WORK}/notes.md`, content: "Notizen" }, permission_suggestions: [ACCEPT_EDITS] },
-  asked: { id: "a3", tool: "Write", command: `${WORK}/notes.md`, rule: "Dateiänderungen und übliche Dateibefehle automatisch erlauben (für diese Sitzung)" },
-  served: { id: "a3", tool: "Write", command: `${WORK}/notes.md`, rule: "Dateiänderungen und übliche Dateibefehle automatisch erlauben (für diese Sitzung)", choices: ALL_CHOICES },
+  asked: { id: "a3", tool: "Write", command: `${WORK}/notes.md`, fields: [{ name: "content", text: "Notizen" }], rule: "Dateiänderungen und übliche Dateibefehle automatisch erlauben (für diese Sitzung)" },
+  served: { id: "a3", tool: "Write", command: `${WORK}/notes.md`, fields: [{ name: "content", text: "Notizen" }], rule: "Dateiänderungen und übliche Dateibefehle automatisch erlauben (für diese Sitzung)", choices: ALL_CHOICES },
   replies: replies("a3"),
   decisions: {
     once: { behavior: "allow" },
@@ -439,11 +441,37 @@ const unsuggested = {
   decisions: { once: { behavior: "allow" }, reject: { behavior: "deny", interrupt: true } },
 };
 
+const OLD_TEXT = 'export const VERSION = "1.3.0";\nexport const CHANNEL = "stable";';
+const NEW_TEXT = 'export const VERSION = "1.4.0";\nexport const CHANNEL = "beta";';
+const textEdit = {
+  request: { tool_name: "Edit", tool_input: { file_path: `${WORK}/src/version.ts`, old_string: OLD_TEXT, new_string: NEW_TEXT, replace_all: false } },
+  asked: {
+    id: "a5", tool: "Edit", command: `${WORK}/src/version.ts`,
+    fields: [{ name: "old_string", text: OLD_TEXT }, { name: "new_string", text: NEW_TEXT }, { name: "replace_all", text: "false" }],
+  },
+  served: {
+    id: "a5", tool: "Edit", command: `${WORK}/src/version.ts`,
+    fields: [{ name: "old_string", text: OLD_TEXT }, { name: "new_string", text: NEW_TEXT }, { name: "replace_all", text: "false" }], choices: ["once", "reject"],
+  },
+  replies: replies("a5"),
+  decisions: { once: { behavior: "allow" }, reject: { behavior: "deny", interrupt: true } },
+};
+const OTHER_INPUT = { path: WORK, script: "rm -rf dist && npm publish" };
+const otherTool = {
+  request: { tool_name: "mcp__sample__run", tool_input: OTHER_INPUT },
+  asked: { id: "a6", tool: "mcp__sample__run", command: JSON.stringify(OTHER_INPUT, null, 2) },
+  served: { id: "a6", tool: "mcp__sample__run", command: JSON.stringify(OTHER_INPUT, null, 2), choices: ["once", "reject"] },
+  replies: replies("a6"),
+  decisions: { once: { behavior: "allow" }, reject: { behavior: "deny", interrupt: true } },
+};
+
 export const APPROVALS = {
   command: tagCommand,
   folder: subAgentFolder,
   edit: fileWrite,
+  replace: textEdit,
   plain: unsuggested,
+  other: otherTool,
   // What the helper serves while the conversation's command and the sub-agent's folder are open.
   open: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "waiting", answering: true, rows: [], approvals: [tagCommand.served, subAgentFolder.served] } },
 };

@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { APPROVAL_CHOICES, VERBS } from "./conversation.js";
+import { APPROVAL_CHOICES, NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { button } from "../../lib/button.js";
 
 export const APPROVAL_TEXT = {
@@ -12,26 +12,35 @@ export const APPROVAL_TEXT = {
   place: (at, of) => `${at} von ${of}`,
   notReplied: (reason) => `Nicht beantwortet: ${reason}`,
 };
+// A key meant for the field, or for the request before, must not answer the one that just came.
+export const APPROVAL_ARM_MS = 500;
+export const APPROVAL_INPUT_HEIGHT = 240;
 
-// The session's open approvals as the helper process serves them; the oldest stands above the text field and has the
-// keyboard while it shows.
 export class Approvals {
   constructor(chat, cx) {
     this.chat = chat;
     this.focus = cx.focus_handle();
     this.served = [];
     this.replied = new Set();
+    this.capabilities = NO_CAPABILITIES;
     this.offered = false;
     this.shownId = null;
+    this.shownAt = 0;
     this.selected = 0;
     this.problem = "";
+    this.problemId = null;
   }
 
-  update(live, capabilities) {
+  update(live, capabilities = this.capabilities) {
+    this.capabilities = capabilities;
     this.offered = capabilities.verbs.includes(VERBS.reply);
     this.served = live.approvals;
     const ids = new Set(this.served.map((a) => a.id));
     for (const id of this.replied) if (!ids.has(id)) this.replied.delete(id);
+    if (this.problemId !== null && !ids.has(this.problemId)) {
+      this.problem = "";
+      this.problemId = null;
+    }
     return this.shift();
   }
 
@@ -39,6 +48,7 @@ export class Approvals {
     const id = this.current()?.id ?? null;
     if (id === this.shownId) return false;
     this.shownId = id;
+    this.shownAt = Date.now();
     this.selected = 0;
     return true;
   }
@@ -56,6 +66,7 @@ export class Approvals {
     if (!approval?.choices.includes(choice)) return;
     this.replied.add(approval.id);
     this.problem = "";
+    this.problemId = null;
     this.shift();
     this.chat.keyboardTo();
     cx.notify();
@@ -64,6 +75,7 @@ export class Approvals {
       if (!told.ok) {
         this.replied.delete(approval.id);
         this.problem = APPROVAL_TEXT.notReplied(told.reason);
+        this.problemId = approval.id;
         if (this.shift()) this.chat.keyboardTo();
       }
       this.chat.told(cx);
@@ -76,14 +88,14 @@ export class Approvals {
     if (!approval || mod.control || mod.alt || mod.platform || mod.shift) return;
     const { choices } = approval;
     const numbered = /^[1-9]$/.test(e.key) ? choices[Number(e.key) - 1] : undefined;
-    if (numbered) this.choose(numbered, cx);
-    else if (e.key === "enter") this.choose(choices[this.selected], cx);
-    else if (e.key === "escape") this.choose(APPROVAL_CHOICES.reject, cx);
-    else if (e.key === "up" || e.key === "down") {
-      this.selected = Math.max(0, Math.min(choices.length - 1, this.selected + (e.key === "up" ? -1 : 1)));
-      cx.notify();
-    } else return;
+    const moved = { up: -1, down: 1 }[e.key];
+    const chosen = numbered ?? (e.key === "enter" ? choices[this.selected] : e.key === "escape" ? APPROVAL_CHOICES.reject : undefined);
+    if (!chosen && moved === undefined) return;
     cx.stop_propagation();
+    if (e.is_held || Date.now() - this.shownAt < APPROVAL_ARM_MS) return;
+    if (chosen) return this.choose(chosen, cx);
+    this.selected = Math.max(0, Math.min(choices.length - 1, this.selected + moved));
+    cx.notify();
   }
 
   draw(t) {
@@ -92,11 +104,16 @@ export class Approvals {
     if (!approval) return problem;
     const count = this.open().length;
     const head = [approval.tool, approval.agent && APPROVAL_TEXT.from(approval.agent), count > 1 && APPROVAL_TEXT.place(1, count)].filter(Boolean).join(" · ");
+    const input = v_flex().id("campfire-approval-input").w_full().gap(6).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scrollbar()
+      .child(div().id("campfire-approval-command").text_size(13).text_color(t.foreground).child(approval.command))
+      .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").text_size(12.5).text_color(t.muted).child(approval.description)))
+      .children((approval.fields ?? []).map(({ name, text }, i) => v_flex().id(`campfire-approval-field-${i}`).gap(2)
+        .child(div().text_size(11.5).text_color(t.muted).child(name))
+        .child(div().text_size(12.5).text_color(t.foreground).child(text))));
     const box = v_flex().id("campfire-approval").w_full().gap(6).px(12).py(10).rounded(10).border(1).border_color(t.accent).bg(t.raised)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
       .child(div().id("campfire-approval-head").text_size(12).text_color(t.muted).child(head))
-      .child(div().id("campfire-approval-command").text_size(13).text_color(t.foreground).child(approval.command))
-      .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").text_size(12.5).text_color(t.muted).child(approval.description)))
+      .child(input)
       .child(div().id("campfire-approval-question").text_size(12.5).text_color(t.foreground).child(APPROVAL_TEXT.question))
       .child(v_flex().gap(4).items_start().children(approval.choices.map((choice, i) =>
         button(t, `campfire-approval-${choice}`, `${i + 1}. ${APPROVAL_TEXT[choice](approval.rule)}`, i === this.selected, (cx) => this.choose(choice, cx)))));

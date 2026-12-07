@@ -983,7 +983,7 @@ function postLater(address, path, body) {
 }
 const readOnScreen = (address) => get(address, { more: { "x-campfire-on-screen": "1" } });
 const approvalsOf = (address) => get(address).body.live.approvals ?? [];
-const { command: COMMAND, folder: FOLDER, plain: PLAIN } = APPROVALS;
+const { command: COMMAND, folder: FOLDER, plain: PLAIN, replace: REPLACE, other: OTHER } = APPROVALS;
 const helloWaiting = (address) => report(address, [{ type: "hello", state: "waiting", turn: LIVE_ANSWER.turn }]);
 
 test("an approval the mod holds is served to the chat with its tool, command, description, rule, agent and choices, the open ones in the order they came; the chat's reply answers the mod with its choice, and the approval leaves", async () => {
@@ -1001,6 +1001,19 @@ test("an approval the mod holds is served to the chat with its tool, command, de
   assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(FOLDER.replies.reject) }), { status: 200, body: {} });
   assert.deepEqual(await folder.done, { status: 200, body: { choice: "reject" } });
   assert.equal(get(address).body.live.approvals, undefined);
+});
+
+test("an approval is served with all the mod names of the call: the field the tool's dialog heads with and every other one below it in full, or another tool's whole input", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  const replace = postLater(address, "/ask", REPLACE.asked);
+  const other = postLater(address, "/ask", OTHER.asked);
+  await until("both served", () => approvalsOf(address).length === 2);
+  assert.deepEqual(approvalsOf(address).sort((a, b) => a.id.localeCompare(b.id)), [REPLACE.served, OTHER.served]);
+  for (const [sequence, asked] of [[REPLACE, replace], [OTHER, other]]) {
+    assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(sequence.replies.reject) }), { status: 200, body: {} });
+    assert.deepEqual(await asked.done, { status: 200, body: { choice: "reject" } });
+  }
 });
 
 test("a reply to an approval no longer open is refused, so the chat knows the terminal answered it; one with a choice the approval does not offer, or without its token, too", async () => {
@@ -1031,13 +1044,20 @@ test("an approval the mod reports answered in the terminal leaves the chat, and 
   await until("the closed approval gone", () => approvalsOf(address).length === 0);
 });
 
-test("a sub-agent's approval is held while a chat says with its reads that it is on screen, and goes to the terminal 3 seconds after the last such read, or after it came where none said so", async () => {
+test("a sub-agent's approval is held while a chat says with its reads that it is on screen, and goes to the terminal 3 seconds after the last such read, or after it came where none said so; the conversation's own stays held", async () => {
   const helper = startHelper();
   const address = await addressOf(helper);
+  const command = postLater(address, "/ask", COMMAND.asked);
+  await until("the command served", () => approvalsOf(address).length === 1);
   const unseen = postLater(address, "/ask", FOLDER.asked);
-  await until("the approval served", () => approvalsOf(address).length === 1);
+  await until("the sub-agent's served", () => approvalsOf(address).length === 2);
+  let commandSaid = null;
+  void command.done.then((said) => (commandSaid = said));
   assert.deepEqual(await unseen.done, { status: 200, body: { release: true } });
-  assert.deepEqual(approvalsOf(address), []);
+  await sleep(500);
+  assert.equal(commandSaid, null, "the conversation's own request is held on");
+  assert.deepEqual(approvalsOf(address), [COMMAND.served]);
+  get(address, { path: "/reply", body: JSON.stringify(COMMAND.replies.once) });
   const seen = postLater(address, "/ask", FOLDER.asked);
   const until4s = Date.now() + 4000;
   let released = null;
@@ -1052,11 +1072,67 @@ test("a sub-agent's approval is held while a chat says with its reads that it is
   assert.ok(Date.now() - stopped > 2000, "let go only 3 s after the last read on screen");
 });
 
-test("the helper process holds an approval only with its token, as JSON naming its id, tool and command", async () => {
+test("a read that fails does not say a chat is on screen: the sub-agent's approval goes to the terminal 3 seconds after it came", async () => {
+  const transcript = join(PROJECTS, "unreadable", "session.jsonl");
+  mkdirSync(transcript, { recursive: true });
+  const helper = startHelper({ lines: null, transcript });
+  const address = await addressOf(helper);
+  const came = Date.now();
+  const folder = postLater(address, "/ask", FOLDER.asked);
+  let released = null;
+  void folder.done.then((said) => (released = said));
+  while (released === null && Date.now() - came < 5000) {
+    assert.equal(readOnScreen(address).status, 500);
+    await sleep(300);
+  }
+  assert.deepEqual(released, { status: 200, body: { release: true } });
+});
+
+test("a hello naming the approvals the mod still holds answers every other one as gone, so the chat no longer shows it", async () => {
   const helper = startHelper();
   const address = await addressOf(helper);
-  assert.deepEqual(get(address, { path: "/ask", body: JSON.stringify({ id: "a1", tool: "Bash" }) }), { status: 400, body: { error: "no approval" } });
-  assert.deepEqual(get(address, { path: "/ask", body: "{" }), { status: 400, body: { error: "no approval" } });
+  const command = postLater(address, "/ask", COMMAND.asked);
+  const plain = postLater(address, "/ask", PLAIN.asked);
+  await until("both served", () => approvalsOf(address).length === 2);
+  report(address, [{ type: "hello", state: "busy", held: [COMMAND.asked.id] }]);
+  assert.deepEqual(await plain.done, { status: 200, body: { gone: true } });
+  assert.deepEqual(approvalsOf(address), [COMMAND.served]);
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(COMMAND.replies.once) }), { status: 200, body: {} });
+  assert.deepEqual(await command.done, { status: 200, body: { choice: "once" } });
+});
+
+test("an ask waits 9 minutes, then the mod asks again with the same id: a reply between two asks goes to the next one, a second reply is refused; an approval not asked again within 5 seconds leaves", async () => {
+  const helper = startHelper({ more: { CAMPFIRE_ASK_WAIT_MS: "300" } });
+  const address = await addressOf(helper);
+  const first = postLater(address, "/ask", COMMAND.asked);
+  assert.deepEqual(await first.done, { status: 200, body: { wait: true } });
+  assert.deepEqual(approvalsOf(address), [COMMAND.served], "still open between two asks");
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(COMMAND.replies.always) }), { status: 200, body: {} });
+  assert.equal(get(address, { path: "/reply", body: JSON.stringify(COMMAND.replies.once) }).status, 409);
+  assert.deepEqual(approvalsOf(address), []);
+  assert.deepEqual(await postLater(address, "/ask", COMMAND.asked).done, { status: 200, body: { choice: "always" } });
+  const plain = postLater(address, "/ask", PLAIN.asked);
+  assert.deepEqual(await plain.done, { status: 200, body: { wait: true } });
+  await sleep(4000);
+  assert.deepEqual(approvalsOf(address), [PLAIN.served]);
+  await until("the approval not asked again gone", () => approvalsOf(address).length === 0, 3000);
+});
+
+test("the helper process holds an approval only with its token, as JSON naming its id, tool and command, the rest of the call as fields of a name and a text each", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  for (const body of [
+    { id: "a1", tool: "Bash" },
+    { ...COMMAND.asked, tool: "" },
+    { ...COMMAND.asked, onScreenOnly: "yes" },
+    { ...COMMAND.asked, fields: { name: "content", text: "x" } },
+    { ...COMMAND.asked, fields: [{ name: "content", text: 1 }] },
+  ]) {
+    assert.deepEqual(get(address, { path: "/ask", body: JSON.stringify(body) }), { status: 400, body: { error: "no approval" } }, JSON.stringify(body));
+  }
+  for (const body of ["{", JSON.stringify({ ...COMMAND.asked, id: "a 1" })]) {
+    assert.deepEqual(get(address, { path: "/ask", body }), { status: 400, body: { error: "no message id" } }, body);
+  }
   assert.equal(get(address, { path: "/ask", body: JSON.stringify(COMMAND.asked), token: "0".repeat(32) }).status, 404);
   assert.deepEqual(approvalsOf(address), []);
 });

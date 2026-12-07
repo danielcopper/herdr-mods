@@ -45,10 +45,13 @@ const isMessage = (m) =>
 const words = (list) => (Array.isArray(list) ? list.filter((w) => typeof w === "string") : []);
 const SHOWN_CHOICES = new Set(Object.values(APPROVAL_CHOICES));
 const optional = (v) => v === undefined || typeof v === "string";
+const isField = (f) => typeof f?.name === "string" && typeof f.text === "string";
 const isApproval = (a) =>
-  typeof a?.id === "string" && typeof a.tool === "string" && typeof a.command === "string" && [a.description, a.rule, a.agent].every(optional);
-const approvalOf = ({ id, tool, command, description, rule, agent, choices }) => ({
-  id, tool, command, ...(description ? { description } : {}), ...(rule ? { rule } : {}), ...(agent ? { agent } : {}),
+  typeof a?.id === "string" && typeof a.tool === "string" && typeof a.command === "string" && [a.description, a.rule, a.agent].every(optional) &&
+  (a.fields === undefined || (Array.isArray(a.fields) && a.fields.every(isField)));
+const approvalOf = ({ id, tool, command, description, fields, rule, agent, choices }) => ({
+  id, tool, command, ...(description ? { description } : {}), ...(fields?.length ? { fields: fields.map(({ name, text }) => ({ name, text })) } : {}),
+  ...(rule ? { rule } : {}), ...(agent ? { agent } : {}),
   choices: words(choices).filter((c) => SHOWN_CHOICES.has(c) && (c !== APPROVAL_CHOICES.always || rule)),
 });
 const isRow = (row) =>
@@ -338,12 +341,8 @@ export class Field {
     }
   }
 
-  locked() {
-    return this.chat.approvals.current() !== null;
-  }
-
   pressed(action, cx) {
-    if (this.locked() && SENDS.has(action)) return;
+    if (this.chat.locked() && SENDS.has(action)) return;
     const armed = this.armed;
     this.armed = false;
     if (armed) cx.notify();
@@ -569,7 +568,7 @@ export class Field {
   message(m, t) {
     const id = `campfire-message-${m.id}`;
     const buttons = [
-      this.offersLane(LANES.steer) && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
+      this.offersLane(LANES.steer) && !this.chat.locked() && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
       (m.local || this.offers(VERBS.takeBack)) && button(t, `${id}-take-back`, FIELD_TEXT.takeBack, false, (cx) => this.takeOut(m, VERBS.takeBack, cx)),
       (m.local || this.offers(VERBS.discard)) && button(t, `${id}-discard`, FIELD_TEXT.discard, false, (cx) => this.takeOut(m, VERBS.discard, cx)),
     ].filter(Boolean);
@@ -579,7 +578,7 @@ export class Field {
       .children(buttons.map((b) => b.flex_none()));
   }
 
-  draw(t, column, padding) {
+  draw(t, column, padding, approval) {
     const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
@@ -588,7 +587,7 @@ export class Field {
       ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
-    const locked = this.locked();
+    const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
       ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
@@ -607,7 +606,7 @@ export class Field {
     const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
-        .children(this.chat.approvals.draw(t))
+        .children(approval)
         .children(above.map((m) => this.message(m, t)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(row));
@@ -625,26 +624,35 @@ export const APPROVAL_TEXT = {
   place: (at, of) => `${at} von ${of}`,
   notReplied: (reason) => `Nicht beantwortet: ${reason}`,
 };
+// A key meant for the field, or for the request before, must not answer the one that just came.
+export const APPROVAL_ARM_MS = 500;
+export const APPROVAL_INPUT_HEIGHT = 240;
 
-// The session's open approvals as the helper process serves them; the oldest stands above the text field and has the
-// keyboard while it shows.
 export class Approvals {
   constructor(chat, cx) {
     this.chat = chat;
     this.focus = cx.focus_handle();
     this.served = [];
     this.replied = new Set();
+    this.capabilities = NO_CAPABILITIES;
     this.offered = false;
     this.shownId = null;
+    this.shownAt = 0;
     this.selected = 0;
     this.problem = "";
+    this.problemId = null;
   }
 
-  update(live, capabilities) {
+  update(live, capabilities = this.capabilities) {
+    this.capabilities = capabilities;
     this.offered = capabilities.verbs.includes(VERBS.reply);
     this.served = live.approvals;
     const ids = new Set(this.served.map((a) => a.id));
     for (const id of this.replied) if (!ids.has(id)) this.replied.delete(id);
+    if (this.problemId !== null && !ids.has(this.problemId)) {
+      this.problem = "";
+      this.problemId = null;
+    }
     return this.shift();
   }
 
@@ -652,6 +660,7 @@ export class Approvals {
     const id = this.current()?.id ?? null;
     if (id === this.shownId) return false;
     this.shownId = id;
+    this.shownAt = Date.now();
     this.selected = 0;
     return true;
   }
@@ -669,6 +678,7 @@ export class Approvals {
     if (!approval?.choices.includes(choice)) return;
     this.replied.add(approval.id);
     this.problem = "";
+    this.problemId = null;
     this.shift();
     this.chat.keyboardTo();
     cx.notify();
@@ -677,6 +687,7 @@ export class Approvals {
       if (!told.ok) {
         this.replied.delete(approval.id);
         this.problem = APPROVAL_TEXT.notReplied(told.reason);
+        this.problemId = approval.id;
         if (this.shift()) this.chat.keyboardTo();
       }
       this.chat.told(cx);
@@ -689,14 +700,14 @@ export class Approvals {
     if (!approval || mod.control || mod.alt || mod.platform || mod.shift) return;
     const { choices } = approval;
     const numbered = /^[1-9]$/.test(e.key) ? choices[Number(e.key) - 1] : undefined;
-    if (numbered) this.choose(numbered, cx);
-    else if (e.key === "enter") this.choose(choices[this.selected], cx);
-    else if (e.key === "escape") this.choose(APPROVAL_CHOICES.reject, cx);
-    else if (e.key === "up" || e.key === "down") {
-      this.selected = Math.max(0, Math.min(choices.length - 1, this.selected + (e.key === "up" ? -1 : 1)));
-      cx.notify();
-    } else return;
+    const moved = { up: -1, down: 1 }[e.key];
+    const chosen = numbered ?? (e.key === "enter" ? choices[this.selected] : e.key === "escape" ? APPROVAL_CHOICES.reject : undefined);
+    if (!chosen && moved === undefined) return;
     cx.stop_propagation();
+    if (e.is_held || Date.now() - this.shownAt < APPROVAL_ARM_MS) return;
+    if (chosen) return this.choose(chosen, cx);
+    this.selected = Math.max(0, Math.min(choices.length - 1, this.selected + moved));
+    cx.notify();
   }
 
   draw(t) {
@@ -705,11 +716,16 @@ export class Approvals {
     if (!approval) return problem;
     const count = this.open().length;
     const head = [approval.tool, approval.agent && APPROVAL_TEXT.from(approval.agent), count > 1 && APPROVAL_TEXT.place(1, count)].filter(Boolean).join(" · ");
+    const input = v_flex().id("campfire-approval-input").w_full().gap(6).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scrollbar()
+      .child(div().id("campfire-approval-command").text_size(13).text_color(t.foreground).child(approval.command))
+      .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").text_size(12.5).text_color(t.muted).child(approval.description)))
+      .children((approval.fields ?? []).map(({ name, text }, i) => v_flex().id(`campfire-approval-field-${i}`).gap(2)
+        .child(div().text_size(11.5).text_color(t.muted).child(name))
+        .child(div().text_size(12.5).text_color(t.foreground).child(text))));
     const box = v_flex().id("campfire-approval").w_full().gap(6).px(12).py(10).rounded(10).border(1).border_color(t.accent).bg(t.raised)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
       .child(div().id("campfire-approval-head").text_size(12).text_color(t.muted).child(head))
-      .child(div().id("campfire-approval-command").text_size(13).text_color(t.foreground).child(approval.command))
-      .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").text_size(12.5).text_color(t.muted).child(approval.description)))
+      .child(input)
       .child(div().id("campfire-approval-question").text_size(12.5).text_color(t.foreground).child(APPROVAL_TEXT.question))
       .child(v_flex().gap(4).items_start().children(approval.choices.map((choice, i) =>
         button(t, `campfire-approval-${choice}`, `${i + 1}. ${APPROVAL_TEXT[choice](approval.rule)}`, i === this.selected, (cx) => this.choose(choice, cx)))));
@@ -1762,7 +1778,7 @@ export default class Campfire extends View {
     this.field = new Field(this, cx);
     this.cx = cx;
     this.here = false;
-    this.fieldDue = false;
+    this.keyboardDue = false;
     this.followCommands(cx);
     cx.timer.every(WATCH_MS, (cx) => this.watch(cx));
     this.watch(cx);
@@ -1787,10 +1803,10 @@ export default class Campfire extends View {
   // herdr tells a mod pane nothing when pane.focus or a click on its tab focuses it (window.rs, v0.1.20); focused() is live.
   followKeyboard() {
     const here = Boolean(this.pair.pane) && focused()?.pane === this.pair.pane;
-    if (here !== this.here) this.fieldDue = here;
+    if (here !== this.here) this.keyboardDue = here;
     this.here = here;
-    if (!this.fieldDue || this.status !== "ready") return;
-    this.fieldDue = false;
+    if (!this.keyboardDue || this.status !== "ready") return;
+    this.keyboardDue = false;
     this.cx.timer.after(0, () => this.keyboardTo());
   }
 
@@ -1799,12 +1815,19 @@ export default class Campfire extends View {
     else this.field.input.focus();
   }
 
-  onScreen() {
-    return this.drawnAt !== null && Date.now() - this.drawnAt < ON_SCREEN_MS;
+  locked() {
+    return this.approvals.current() !== null;
   }
 
-  approvalsChanged(changed) {
-    if (changed && this.here) this.keyboardTo();
+  // Said only where an approval could be drawn and answered.
+  onScreen() {
+    const drawn = this.drawnAt !== null && Date.now() - this.drawnAt < ON_SCREEN_MS;
+    return drawn && this.status === "ready" && !this.unreachable && this.approvals.offered;
+  }
+
+  takeLive(live, cx, capabilities) {
+    this.field.update(live, cx, capabilities);
+    if (this.approvals.update(live, capabilities) && this.here) this.keyboardTo();
   }
 
   // herdr draws no hidden pair member and no pane of a tab not shown, so leaving the screen shows only here.
@@ -1906,8 +1929,7 @@ export default class Campfire extends View {
     this.version = version;
     this.field.reclaim();
     this.live = live;
-    this.field.update(live, cx, capabilities);
-    this.approvalsChanged(this.approvals.update(live, capabilities));
+    this.takeLive(live, cx, capabilities);
     this.polling = 0;
     this.flipped = new Set();
     this.heights = {};
@@ -1922,8 +1944,7 @@ export default class Campfire extends View {
   }
 
   update({ rows, dropped, version, capabilities, live }, cx, settled = false) {
-    this.field.update(live, cx, capabilities);
-    this.approvalsChanged(this.approvals.update(live, capabilities));
+    this.takeLive(live, cx, capabilities);
     if (!settled && !rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
     this.unreachable = "";
     if (rows) {
@@ -1940,8 +1961,7 @@ export default class Campfire extends View {
   lost(reason, cx) {
     this.unreachable = reason;
     this.live = { ...NO_LIVE, connected: this.live.connected };
-    this.field.update(this.live, cx);
-    this.approvalsChanged(this.approvals.update(this.live, this.field.capabilities));
+    this.takeLive(this.live, cx);
     this.takeRows();
     cx.notify();
   }
@@ -2201,6 +2221,6 @@ export default class Campfire extends View {
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING)));
+      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING, this.approvals.draw(t))));
   }
 }

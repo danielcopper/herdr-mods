@@ -2500,11 +2500,17 @@ test("a message of the person's that starts with a slash but is no command is br
 });
 
 
-const { command: COMMAND, folder: FOLDER, plain: PLAIN } = APPROVALS;
+const { command: COMMAND, folder: FOLDER, plain: PLAIN, replace: REPLACE, other: OTHER_TOOL } = APPROVALS;
+// The chat's clock, moved on as a person's pause before a key is.
+const realNow = Date.now;
+let skew = 0;
+Date.now = () => realNow() + skew;
 const approvalBox = (view) => byId(view.render(), "campfire-approval");
-const approvalKey = (view, cx, key) => {
+// A key on the approval, pressed once it has stood long enough to be read unless `atOnce`; whether it stopped there.
+const approvalKey = (view, cx, key, { atOnce = false, held = false } = {}) => {
+  if (!atOnce) skew += chat.APPROVAL_ARM_MS;
   const stopped = cx.stopped;
-  cx.call((own) => approvalBox(view).with.on_key_down[0]({ key, keystroke: key, modifiers: {} }, own));
+  cx.call((own) => approvalBox(view).with.on_key_down[0]({ key, keystroke: key, modifiers: {}, is_held: held }, own));
   return cx.stopped > stopped;
 };
 const openWith = (approvals, more = {}) => ({ ...APPROVALS.open, live: { ...APPROVALS.open.live, approvals }, ...more });
@@ -2535,6 +2541,25 @@ test("a request without a suggested rule offers no second answer, also where a h
   assert.deepEqual(replies(host), [PLAIN.replies.reject]);
 });
 
+test("a request shows all it would allow: the file an edit changes with its old and new text in full below it, each under its field's name, in an area that scrolls where long and cuts nothing; another tool's whole input", async () => {
+  const { view } = await liveChat({}, openWith([REPLACE.served]));
+  const input = byId(approvalBox(view), "campfire-approval-input");
+  assert.deepEqual([input.with.max_h, input.with.overflow_y_scrollbar], [[chat.APPROVAL_INPUT_HEIGHT], []]);
+  assert.equal(textOf(byId(input, "campfire-approval-command")), REPLACE.served.command);
+  assert.deepEqual(REPLACE.served.fields.map((_, i) => byId(input, `campfire-approval-field-${i}`).kids.map(textOf)), REPLACE.served.fields.map(({ name, text }) => [name, text]));
+  assert.deepEqual(findAll(input, (e) => "truncate" in e.with || "line_clamp" in e.with), []);
+  const other = await liveChat({}, openWith([OTHER_TOOL.served]));
+  assert.equal(textOf(byId(approvalBox(other.view), "campfire-approval-command")), OTHER_TOOL.served.command);
+  assert.equal(byId(approvalBox(other.view), "campfire-approval-field-0"), null);
+});
+
+test("a request the chat cannot read in full, or with no answer it offers, is not drawn", async () => {
+  for (const broken of [{ ...REPLACE.served, fields: "old_string" }, { ...REPLACE.served, fields: [{ name: "old_string" }] }, { ...PLAIN.served, choices: ["always"] }, { ...PLAIN.served, command: 1 }]) {
+    const { view } = await liveChat({}, openWith([broken]));
+    assert.equal(approvalBox(view), null, JSON.stringify(broken));
+  }
+});
+
 test("a sub-agent's request names the agent", async () => {
   const { view } = await liveChat({}, openWith([FOLDER.served]));
   assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "Bash · vom Agenten Tests prüfen (general-purpose)");
@@ -2551,6 +2576,25 @@ test("the number keys answer a request, as do the arrow keys and Enter, a click,
     assert.deepEqual(replies(host), [COMMAND.replies[choice]], how);
     assert.equal(approvalBox(view), null, "it leaves once answered");
   }
+});
+
+test("a key in the first half second a request shows, as one meant for the text field or the request before, answers nothing, nor does a held key; a click answers at once", async () => {
+  const { view, cx, host } = await liveChat({}, APPROVALS.open);
+  assert.ok(approvalKey(view, cx, "1", { atOnce: true }), "the approval's key stops there");
+  await settle();
+  assert.deepEqual(replies(host), [], "just arrived");
+  assert.ok(approvalKey(view, cx, "enter", { held: true }));
+  await settle();
+  assert.deepEqual(replies(host), [], "a key held down");
+  approvalKey(view, cx, "1");
+  await settle();
+  assert.deepEqual(replies(host), [COMMAND.replies.once]);
+  approvalKey(view, cx, "1", { atOnce: true });
+  await settle();
+  assert.deepEqual(replies(host), [COMMAND.replies.once], "the next request just came");
+  click(view, cx, "campfire-approval-reject");
+  await settle();
+  assert.deepEqual(replies(host), [COMMAND.replies.once, FOLDER.replies.reject]);
 });
 
 test("while a request shows it has the keyboard; after the answer the keyboard is back in the text field, or with the next request", async () => {
@@ -2580,6 +2624,16 @@ test("the text field is locked while a request is open: it sends nothing and off
   assert.ok(byId(view.render(), "campfire-stop"), "Stop ends the running answer and the request with it");
 });
 
+test('while a request is open a held message offers no "Jetzt senden", as the terminal takes no message while its dialog is open; "Zurück ins Feld" and "Verwerfen" stay', async () => {
+  const [held] = SENT_MESSAGES.served.queued.live.messages;
+  const { view } = await liveChat({}, openWith([COMMAND.served], { live: { ...APPROVALS.open.live, approvals: [COMMAND.served], messages: [held] } }));
+  const id = `campfire-message-${held.id}`;
+  assert.ok(byId(view.render(), id));
+  assert.equal(byId(view.render(), `${id}-send`), null);
+  assert.ok(byId(view.render(), `${id}-take-back`));
+  assert.ok(byId(view.render(), `${id}-discard`));
+});
+
 test("an answer given in the terminal clears the chat's request: once the helper process no longer serves it, it leaves, and the field is free again", async () => {
   const live = await liveChat({ focus: { pane: "p-chat", terminal: null } }, openWith([COMMAND.served]));
   const { view, cx, host } = live;
@@ -2601,6 +2655,18 @@ test("an answer the helper process refuses, as for a request the terminal answer
   assert.equal(textOf(byId(view.render(), "campfire-approval-problem")), "Nicht beantwortet: die Anfrage ist nicht mehr offen");
   await polled(live, openWith([]), false);
   assert.equal(approvalBox(view), null);
+  assert.equal(byId(view.render(), "campfire-approval-problem"), null, "the line leaves with its request");
+});
+
+test("while a request is open the chat draws itself every watch, so its reads keep saying it is on screen; with none open it does not", async () => {
+  const open = await liveChat({}, openWith([FOLDER.served]));
+  const before = open.cx.notified;
+  await open.cx.tick();
+  assert.ok(open.cx.notified > before);
+  const none = await liveChat({}, openWith([]));
+  const quiet = none.cx.notified;
+  await none.cx.tick();
+  assert.equal(none.cx.notified, quiet);
 });
 
 test("a helper process that names no reply among its capabilities gets no request drawn, and the field stays free", async () => {
@@ -2617,12 +2683,21 @@ test("a chat herdr draws says with each read that it is on screen; one herdr has
   await cx.tick();
   assert.equal(onScreen(host.calls.at(-1)), "1");
   await host.answer(ok(JSON.stringify(openWith([FOLDER.served]))));
-  const realNow = Date.now;
-  Date.now = () => realNow() + chat.ON_SCREEN_MS;
-  try {
-    await cx.tick();
-    assert.equal(onScreen(host.calls.at(-1)), null);
-  } finally {
-    Date.now = realNow;
-  }
+  skew += chat.ON_SCREEN_MS;
+  await cx.tick();
+  assert.equal(onScreen(host.calls.at(-1)), null);
+});
+
+test("a chat that could not draw a request does not say it is on screen: not while the conversation is out of reach, nor where the helper process takes no reply", async () => {
+  const onScreen = (call) => call.options.headers["x-campfire-on-screen"] ?? null;
+  const lost = await liveChat({}, openWith([FOLDER.served]));
+  await lost.cx.tick();
+  await lost.host.answer({ status: 500, body: JSON.stringify({ error: "EISDIR" }) });
+  lost.view.render();
+  await lost.cx.tick();
+  assert.equal(onScreen(lost.host.calls.at(-1)), null);
+  const unoffered = await liveChat({}, openWith([FOLDER.served], { capabilities: { ...APPROVALS.open.capabilities, verbs: ["send", "stop"] } }));
+  unoffered.view.render();
+  await unoffered.cx.tick();
+  assert.equal(onScreen(unoffered.host.calls.at(-1)), null);
 });

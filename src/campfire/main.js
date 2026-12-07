@@ -109,7 +109,7 @@ export default class Campfire extends View {
     this.field = new Field(this, cx);
     this.cx = cx;
     this.here = false;
-    this.fieldDue = false;
+    this.keyboardDue = false;
     this.followCommands(cx);
     cx.timer.every(WATCH_MS, (cx) => this.watch(cx));
     this.watch(cx);
@@ -134,10 +134,10 @@ export default class Campfire extends View {
   // herdr tells a mod pane nothing when pane.focus or a click on its tab focuses it (window.rs, v0.1.20); focused() is live.
   followKeyboard() {
     const here = Boolean(this.pair.pane) && focused()?.pane === this.pair.pane;
-    if (here !== this.here) this.fieldDue = here;
+    if (here !== this.here) this.keyboardDue = here;
     this.here = here;
-    if (!this.fieldDue || this.status !== "ready") return;
-    this.fieldDue = false;
+    if (!this.keyboardDue || this.status !== "ready") return;
+    this.keyboardDue = false;
     this.cx.timer.after(0, () => this.keyboardTo());
   }
 
@@ -146,12 +146,19 @@ export default class Campfire extends View {
     else this.field.input.focus();
   }
 
-  onScreen() {
-    return this.drawnAt !== null && Date.now() - this.drawnAt < ON_SCREEN_MS;
+  locked() {
+    return this.approvals.current() !== null;
   }
 
-  approvalsChanged(changed) {
-    if (changed && this.here) this.keyboardTo();
+  // Said only where an approval could be drawn and answered.
+  onScreen() {
+    const drawn = this.drawnAt !== null && Date.now() - this.drawnAt < ON_SCREEN_MS;
+    return drawn && this.status === "ready" && !this.unreachable && this.approvals.offered;
+  }
+
+  takeLive(live, cx, capabilities) {
+    this.field.update(live, cx, capabilities);
+    if (this.approvals.update(live, capabilities) && this.here) this.keyboardTo();
   }
 
   // herdr draws no hidden pair member and no pane of a tab not shown, so leaving the screen shows only here.
@@ -253,8 +260,7 @@ export default class Campfire extends View {
     this.version = version;
     this.field.reclaim();
     this.live = live;
-    this.field.update(live, cx, capabilities);
-    this.approvalsChanged(this.approvals.update(live, capabilities));
+    this.takeLive(live, cx, capabilities);
     this.polling = 0;
     this.flipped = new Set();
     this.heights = {};
@@ -269,8 +275,7 @@ export default class Campfire extends View {
   }
 
   update({ rows, dropped, version, capabilities, live }, cx, settled = false) {
-    this.field.update(live, cx, capabilities);
-    this.approvalsChanged(this.approvals.update(live, capabilities));
+    this.takeLive(live, cx, capabilities);
     if (!settled && !rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
     this.unreachable = "";
     if (rows) {
@@ -287,8 +292,7 @@ export default class Campfire extends View {
   lost(reason, cx) {
     this.unreachable = reason;
     this.live = { ...NO_LIVE, connected: this.live.connected };
-    this.field.update(this.live, cx);
-    this.approvalsChanged(this.approvals.update(this.live, this.field.capabilities));
+    this.takeLive(this.live, cx);
     this.takeRows();
     cx.notify();
   }
@@ -548,6 +552,6 @@ export default class Campfire extends View {
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
       .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING)));
+      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING, this.approvals.draw(t))));
   }
 }

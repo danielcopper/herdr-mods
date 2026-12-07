@@ -81,8 +81,9 @@ The field below the conversation that sends a message to the session through the
 which submits it as the person's own words: Enter to the steer lane, Ctrl+X, then Enter, or Alt+Enter to the queue lane,
 and Ctrl+Enter sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden"
 beside it, or "Stop", which ends the running answer, also while it waits on the person, and stands there too while herdr
-reports the terminal working or waiting with no answer running. While an approval is open the field is locked: it sends
-nothing and offers no "Senden", and the approval has the keyboard.\
+reports the terminal working or waiting with no answer running. While an approval is open the field is locked as a
+whole: its text goes nowhere, it offers no "Senden" and a held message no "Jetzt senden", and the approval has the
+keyboard.\
 _Avoid_: input, prompt box
 
 **Lane** (steer, queue):\
@@ -100,11 +101,12 @@ _Avoid_: pending message, draft
 
 **Approval** ("Anfrage"):\
 A permission request of the session that campfire-claude holds for the chat while a helper process is reachable (a
-sub-agent's only while a chat is on screen): it stands above the text field with its tool, command, description and,
-from a sub-agent, the agent's name, asks "Möchtest du fortfahren?" and offers "Ja", "Ja, und …" (naming the rule or
-folder it applies, only where the session suggests one) and "Nein". The terminal's dialog of the conversation's own
-request stays open beside it, and whichever answers first wins; a sub-agent's request shows no dialog while it is held.
-Questions and plan approvals are none.\
+sub-agent's only while a chat is on screen): it stands above the text field with its tool, all the call would do (the
+field the tool's dialog heads with, its description and every other field of the call in full, or another tool's whole
+input) and, from a sub-agent, the agent's name, asks "Möchtest du fortfahren?" and offers "Ja", "Ja, und …" (naming the
+rules, folders or change of mode it applies, only where the session suggests one) and "Nein". The terminal's dialog of
+the conversation's own request stays open beside it, and whichever answers first wins; a sub-agent's request shows no
+dialog while it is held. Questions and plan approvals are none.\
 _Avoid_: permission prompt (the terminal's own dialog), dialog
 
 **Capabilities**:\

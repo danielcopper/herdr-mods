@@ -2,7 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine as Kit, MockClock } from 'claude-code/testing'
 import { APPROVALS, LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES } from './sequences/conversation'
-import { submitArgs } from '../hooks/register'
+import { hold, submitArgs } from '../hooks/register'
+import type { Asked } from '../hooks/register'
 
 const TRANSCRIPT = '/home/sample-user/.claude/projects/-home-sample-user-Repos-tender/0b6c1f2e.jsonl'
 const SESSION_ENV = { CLAUDE_PID: '4242', CLAUDE_CODE_SESSION_ID: '0b6c1f2e' }
@@ -66,7 +67,7 @@ type Engine = {
 // `child` says, and the requests the mod sends (`posted`, each answered as
 // `fetched` says), and the prompts it is given and the turns it is asked to
 // stop (`submitted`, each answered as `entered` says, and `aborted`, as
-// `abort` says). Its clock is the kit's mocked one, or with `time` that
+// `abort` says), and the session's agents as `agents` lists them. Its clock is the kit's mocked one, or with `time` that
 // time, which the test moves (the kit settles a running child's session only
 // after a second), and which refuses to answer while `time.fails`.
 type Options = {
@@ -81,7 +82,7 @@ type Options = {
   entered?: (text: string) => unknown
   abort?: () => unknown
   permission?: () => unknown
-  agentId?: string
+  agents?: () => unknown
 }
 function session(
   on: On,
@@ -98,7 +99,7 @@ function session(
     entered = (text) => ({ text }),
     abort = () => ({ value: undefined }),
     permission = () => ({}),
-    agentId = 'agent-unseen',
+    agents = () => ({ value: [] }),
   }: Options = {},
 ): Engine {
   const spawned: Spawned[] = []
@@ -169,7 +170,7 @@ function session(
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('classic.SessionStart', () => ({}))
   on('classic.PermissionRequest', () => permission() as never)
-  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId }) as never)
+  on('agent.list', () => agents() as never)
   on('ui.render', () => 'dialog' as never)
   on('process.spawn', async function* (_$, e, next) {
     const started: Spawned = { argv: e.argv, env: e.env, ended: false }
@@ -524,8 +525,8 @@ test("a report the helper process refuses or that does not reach it goes to the 
   expect(failed[0]).toBe('campfire-claude: report to the helper process failed: HTTP 413')
   expect(failed[1]?.endsWith('connection refused')).toBe(true)
   expect(posted.map((p) => p.seq)).toEqual(posted.map((_, i) => i + 1))
-  expect(posted[2]?.events[0]).toEqual({ type: 'hello', state: 'busy', turn: LIVE_ANSWER.turn })
-  expect(posted[3]?.events[0]).toEqual({ type: 'hello', state: 'busy', turn: LIVE_ANSWER.turn })
+  expect(posted[2]?.events[0]).toEqual({ type: 'hello', state: 'busy', turn: LIVE_ANSWER.turn, held: [] })
+  expect(posted[3]?.events[0]).toEqual({ type: 'hello', state: 'busy', turn: LIVE_ANSWER.turn, held: [] })
   expect(posted.slice(4).flatMap((p) => p.events).some((e) => e.type === 'hello')).toBe(false)
 })
 
@@ -668,12 +669,12 @@ test("while reports to the helper process fail, the mod says hello again every 5
   await clock.advance(4999)
   expect(posted.length).toBe(failed)
   await clock.advance(1)
-  expect(posted.slice(failed).map((p) => p.events)).toEqual([[{ type: 'hello', state: 'idle' }]])
+  expect(posted.slice(failed).map((p) => p.events)).toEqual([[{ type: 'hello', state: 'idle', held: [] }]])
   await clock.advance(5000)
   expect(posted.length).toBe(failed + 2)
   down = false
   await clock.advance(5000)
-  expect(posted.slice(failed).map((p) => p.events)).toEqual(Array(3).fill([{ type: 'hello', state: 'idle' }]))
+  expect(posted.slice(failed).map((p) => p.events)).toEqual(Array(3).fill([{ type: 'hello', state: 'idle', held: [] }]))
   await clock.advance(60000)
   expect(posted.length).toBe(failed + 3)
   expect(posted.map((p) => p.seq)).toEqual(posted.map((_, i) => i + 1))
@@ -1052,7 +1053,7 @@ test('what a failed report said of a take-back the session had taken comes again
   await told(engine, takeBack.command)
   down = false
   await engine.clock!.advance(5000)
-  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle' }, ...takeBack.went])
+  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle', held: [] }, ...takeBack.went])
 })
 
 test('what a failed report said of a take-out comes again after the next hello', async ($, on) => {
@@ -1064,7 +1065,7 @@ test('what a failed report said of a take-out comes again after the next hello',
   await told(engine, takeBack.command)
   down = false
   await engine.clock!.advance(5000)
-  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'busy' }, ...takeBack.reported])
+  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'busy', held: [] }, ...takeBack.reported])
 })
 
 test('a message the mod has taken goes to the session once, however often the chat sends it; one the session refused may go again', async ($, on) => {
@@ -1193,12 +1194,12 @@ test('what a report that failed said of the chat\'s messages comes again after t
   await told(engine, `campfire-helper: send ${JSON.stringify({ ...sent, lane: 'queue' })}`)
   down = false
   await engine.clock!.advance(5000)
-  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle' }, { type: 'unsent', id: sent.id, reason: 'a hook refused it' }])
+  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle', held: [] }, { type: 'unsent', id: sent.id, reason: 'a hook refused it' }])
 })
 
 
 // The approvals of APPROVALS through the mod: Claude Code raising each request, the helper process answering the mod's ask.
-type Sequence = (typeof APPROVALS)['command' | 'folder' | 'edit' | 'plain']
+type Sequence = (typeof APPROVALS)['command' | 'folder' | 'edit' | 'replace' | 'plain' | 'other']
 const withoutId = (body: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'id'))
 async function requested($: Kit, engine: Engine, request: Sequence['request']): Promise<{ result: Promise<unknown>; ask: Ask | undefined }> {
   const before = engine.asks.length
@@ -1239,19 +1240,46 @@ test("the second answer applies the suggestion's rules and folders and leaves ou
   expect(await result).toEqual({ decision: plain.decisions.once })
 })
 
-test("a sub-agent's request names the agent by the description of the Agent call that started it, with its type, by its type alone where the mod did not see it start, and is held only while a chat is on screen; refused, the agent goes on", async ($, on) => {
+test("a sub-agent's request names the agent by the description of the Agent call that started it, with its type, as the session lists it, by its type alone where the session does not, and is held only while a chat is on screen; refused, the agent goes on", async ($, on) => {
   const { folder } = APPROVALS
-  const { agentId, ...spawn } = folder.spawn
-  const engine = await chatting($, on, { status: { now: 'busy' }, agentId })
+  const listed = { now: [] as unknown[] }
+  const engine = await chatting($, on, { status: { now: 'busy' }, agents: () => ({ value: listed.now }) })
   const unseen = await requested($, engine, folder.request)
   expect(unseen.ask!.body.agent).toBe('general-purpose')
   await answered(engine, unseen.ask, { release: true })
   expect(await unseen.result).toEqual({})
-  await $.agent.spawn(spawn as never)
+  listed.now = [folder.agent]
   const { result, ask } = await requested($, engine, folder.request)
   expect(withoutId(ask!.body)).toEqual(withoutId(folder.asked))
   await answered(engine, ask, { choice: 'reject' })
   expect(await result).toEqual({ decision: folder.decisions.reject })
+})
+
+test("a built-in tool's request is held with the field its dialog heads with and every other field of its input below it, an edit's old and new text and a file's content in full; any other tool's with its whole input as JSON", async ($, on) => {
+  const { edit, replace, other } = APPROVALS
+  const engine = await chatting($, on, { status: { now: 'waiting' } })
+  for (const sequence of [edit, replace, other] as const) {
+    const { result, ask } = await requested($, engine, sequence.request)
+    expect(withoutId(ask!.body)).toEqual(withoutId(sequence.asked))
+    await answered(engine, ask, { choice: 'reject' })
+    expect(await result).toEqual({ decision: sequence.decisions.reject })
+  }
+})
+
+test('a request the mod cannot read goes to the terminal, and the debug log says why', async ($, on) => {
+  const { command } = APPROVALS
+  const engine = await chatting($, on, { status: { now: 'waiting' } })
+  const unreadable = { ...command.request, permission_suggestions: [{ type: 'addRules', rules: null, behavior: 'allow', destination: 'session' }] }
+  expect(await $.classic.PermissionRequest(unreadable as never)).toEqual({})
+  expect(engine.asks).toEqual([])
+  expect(engine.logged.some((l) => l.to === 'debug' && l.text.startsWith('campfire-claude: a permission request went to the terminal: '))).toBe(true)
+})
+
+test('a refusal in the terminal, which aborts the held request, lets it go to the terminal', async () => {
+  const refusal = new AbortController()
+  const held = hold({ id: 'a9', tool: 'Bash', command: 'rm -rf build' }, 'Bash', true, refusal.signal, () => new Promise<Asked>(() => {}))
+  refusal.abort()
+  expect(await held).toBe(null)
 })
 
 test('with no helper process the request passes to the terminal at once', async ($, on) => {
@@ -1283,15 +1311,40 @@ test("a person's own PermissionRequest hook decides before the mod holds a reque
   expect(engine.asks).toEqual([])
 })
 
-test('an answer given in the terminal clears the request: when the session stops waiting on its dialog, the mod lets the request go and tells the helper process it was answered', async ($, on) => {
-  const { command } = APPROVALS
-  const engine = await chatting($, on)
+test("an answer given in the terminal clears the request: when the session stops waiting on its dialog, the mod lets the request go and tells the helper process it was answered; a sub-agent's request, which has no dialog there, stays held", async ($, on) => {
+  const { command, folder } = APPROVALS
+  const engine = await chatting($, on, { agents: () => ({ value: [folder.agent] }) })
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' } as never)
   const { result, ask } = await requested($, engine, command.request)
+  const sub = await requested($, engine, folder.request)
   await $.session.state({ status: 'busy' })
   expect(await result).toEqual({})
   await engine.settle()
   expect(answers(engine.posted)).toEqual([{ type: 'answered', id: ask!.body.id }])
+  expect(sub.ask!.answered).toBe(false)
+  await answered(engine, sub.ask, { choice: 'once' })
+  expect(await sub.result).toEqual({ decision: folder.decisions.once })
+})
+
+test("an answer given in the terminal that the mod could not report comes again after the next hello, which names the requests the mod still holds", async ($, on) => {
+  const { command, folder } = APPROVALS
+  let down = false
+  const engine = session(on, { HC_TERMINAL_ID: SAVED_CONVERSATION.terminal }, { child: serving(SAVED_CONVERSATION.address), fetched: () => (down ? DOWN : UP), agents: () => ({ value: [folder.agent] }) })
+  await $.session.start(start)
+  await engine.settle()
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' } as never)
+  const main = await requested($, engine, command.request)
+  const sub = await requested($, engine, folder.request)
+  down = true
+  await $.session.state({ status: 'busy' })
+  await engine.settle()
+  expect(await main.result).toEqual({})
+  const failed = engine.posted.length
+  down = false
+  await engine.clock!.advance(5000)
+  expect(engine.posted.slice(failed).map((p) => p.events)).toEqual([[{ type: 'hello', state: 'busy', held: [sub.ask!.body.id] }, { type: 'answered', id: main.ask!.body.id }]])
+  await answered(engine, sub.ask, { choice: 'once' })
+  expect(await sub.result).toEqual({ decision: folder.decisions.once })
 })
 
 test("an allow in the terminal shows when its dialog moves on to the next request: the one it showed is let go, the next stays held for the chat", async ($, on) => {
@@ -1306,6 +1359,23 @@ test("an allow in the terminal shows when its dialog moves on to the next reques
   await dialog(command.request, 'toolu_1')
   await engine.settle()
   expect(answers(engine.posted)).toEqual([])
+  await dialog(plain.request, 'toolu_2')
+  expect(await first.result).toEqual({})
+  await engine.settle()
+  expect(answers(engine.posted)).toEqual([{ type: 'answered', id: first.ask!.body.id }])
+  await answered(engine, second.ask, { choice: 'once' })
+  expect(await second.result).toEqual({ decision: plain.decisions.once })
+})
+
+test("an allow in the terminal shows when its dialog moves on to the next request, also where the dialog drew the request before the mod held it", async ($, on) => {
+  const { command, plain } = APPROVALS
+  const engine = await chatting($, on)
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' } as never)
+  const dialog = (request: Sequence['request'], id: string) =>
+    $.ui.render({ component: 'Ask', surface: 'terminal', requestId: id, props: { tool: request.tool_name, input: request.tool_input, tool_use_id: id } } as never)
+  await dialog(command.request, 'toolu_1')
+  const first = await requested($, engine, command.request)
+  const second = await requested($, engine, plain.request)
   await dialog(plain.request, 'toolu_2')
   expect(await first.result).toEqual({})
   await engine.settle()

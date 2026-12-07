@@ -96,12 +96,8 @@ export class Field {
     }
   }
 
-  locked() {
-    return this.chat.approvals.current() !== null;
-  }
-
   pressed(action, cx) {
-    if (this.locked() && SENDS.has(action)) return;
+    if (this.chat.locked() && SENDS.has(action)) return;
     const armed = this.armed;
     this.armed = false;
     if (armed) cx.notify();
@@ -327,7 +323,7 @@ export class Field {
   message(m, t) {
     const id = `campfire-message-${m.id}`;
     const buttons = [
-      this.offersLane(LANES.steer) && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
+      this.offersLane(LANES.steer) && !this.chat.locked() && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
       (m.local || this.offers(VERBS.takeBack)) && button(t, `${id}-take-back`, FIELD_TEXT.takeBack, false, (cx) => this.takeOut(m, VERBS.takeBack, cx)),
       (m.local || this.offers(VERBS.discard)) && button(t, `${id}-discard`, FIELD_TEXT.discard, false, (cx) => this.takeOut(m, VERBS.discard, cx)),
     ].filter(Boolean);
@@ -337,7 +333,7 @@ export class Field {
       .children(buttons.map((b) => b.flex_none()));
   }
 
-  draw(t, column, padding) {
+  draw(t, column, padding, approval) {
     const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
@@ -346,7 +342,7 @@ export class Field {
       ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
-    const locked = this.locked();
+    const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
       ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
@@ -365,7 +361,7 @@ export class Field {
     const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
-        .children(this.chat.approvals.draw(t))
+        .children(approval)
         .children(above.map((m) => this.message(m, t)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(row));

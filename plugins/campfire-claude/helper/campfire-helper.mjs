@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Usage: campfire-helper.mjs --terminal <t7> --transcript <session.jsonl>
 //   CLAUDE_PID, when set, is the session's process: the helper ends with it.
+//   CAMPFIRE_ASK_WAIT_MS, when set, replaces the 9 minutes an ask waits.
 //
 // Listens on 127.0.0.1 and names itself in the terminal's label, and on
 // stdout as "campfire-helper: serving <address>", as
@@ -36,16 +37,20 @@
 // it holds no queued, failed or returned message of, and to one of a message
 // whose take-out is under way.
 //
-// POST /ask { id, tool, command, description?, rule?, agent?, onScreenOnly? }
-// is the Claude Code mod holding an approval for the chat: the helper serves
-// it until the request is answered, with { choice } once the chat replies,
-// { gone: true } once the mod reports it "answered" in the terminal,
-// { release: true } for one onScreenOnly where no chat has said it is on
-// screen (the header x-campfire-on-screen: 1 on its read) for 3 s since the
-// later of the request's arrival and the last such read, or { wait: true }
-// after 9 minutes, short of the mod's ten-minute fetch, which the mod asks
-// again with the same id within 5 s. A request whose connection closes
-// unanswered is withdrawn.
+// POST /ask { id, tool, command, description?, fields?, rule?, agent?,
+// onScreenOnly? } is the Claude Code mod holding an approval for the chat:
+// command is the field the tool's dialog heads with, or another tool's whole
+// input as JSON, and fields ([{ name, text }]) every other field of the
+// input. The helper serves it until the request is answered, with
+// { choice } once the chat replies, { gone: true } once the mod reports it
+// "answered" in the terminal, { release: true } for one onScreenOnly where no
+// chat has said it is on screen (the header x-campfire-on-screen: 1 on a read
+// it answered) for 3 s since the later of the request's arrival and the last
+// such read, or { wait: true } after 9 minutes, short of the mod's
+// ten-minute fetch, which the mod asks again with the same id within 5 s. A
+// request whose connection closes unanswered is withdrawn, and a hello that
+// names the ids the mod still holds (held) answers every other one
+// { gone: true }.
 //
 // GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
 // [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
@@ -71,7 +76,8 @@
 // ("returned", for the chat to take back); and unstopped, the reason the last
 // stop asked for did not stop the running answer, while the session is not
 // idle, until a turn ends or the next stop is asked for; and, where there are
-// any, approvals: [{ id, tool, command, description?, rule?, agent?, choices }],
+// any, approvals: [{ id, tool, command, description?, fields?, rule?, agent?,
+// choices }],
 // the open ones in the order they came.
 // Where it cannot read the transcript, 500 { error }, the error also on
 // stderr.
@@ -642,24 +648,21 @@ class Live {
 
 const CHOICES = ["once", "always", "reject"];
 const NOT_OPEN = "die Anfrage ist nicht mehr offen";
-const ASK_WAIT_MS = 9 * 60 * 1000;
+const ASK_WAIT_MS = Number(process.env.CAMPFIRE_ASK_WAIT_MS) || 9 * 60 * 1000;
 const ASK_AGAIN_MS = 5000;
 const SCREEN_MS = 3000;
 const ON_SCREEN_HEADER = "x-campfire-on-screen";
 const isOptionalText = (v) => v === undefined || isText(v);
 
+const isField = (f) => isText(f?.name) && isText(f.text);
+
 function approvalOf(body) {
-  let asked;
-  try {
-    asked = JSON.parse(body);
-  } catch {
-    asked = null;
-  }
-  const { id, tool, command, description, rule, agent, onScreenOnly } = asked ?? {};
-  const shaped = isText(id) && MESSAGE_ID.test(id) && isText(tool) && tool !== "" && isText(command) && [description, rule, agent].every(isOptionalText);
+  const { id, tool, command, description, rule, agent, fields, onScreenOnly } = askedOf(body);
+  const shaped = isText(tool) && tool !== "" && isText(command) && [description, rule, agent].every(isOptionalText) && (fields === undefined || (Array.isArray(fields) && fields.every(isField)));
   if (!shaped || (onScreenOnly !== undefined && typeof onScreenOnly !== "boolean")) throw refused(400, "no approval");
   const shown = Object.fromEntries(Object.entries({ description, rule, agent }).filter(([, v]) => v));
-  return { id, tool, command, ...shown, choices: rule ? CHOICES : CHOICES.filter((c) => c !== "always"), onScreenOnly: onScreenOnly === true };
+  const listed = fields?.length ? { fields: fields.map(({ name, text }) => ({ name, text })) } : {};
+  return { id, tool, command, ...shown, ...listed, choices: rule ? CHOICES : CHOICES.filter((c) => c !== "always"), onScreenOnly: onScreenOnly === true };
 }
 
 // The approvals the Claude Code mod holds, each answered once: to the waiting
@@ -723,6 +726,10 @@ class Approvals {
     clearTimeout(entry.timer);
     clearTimeout(entry.screen);
     this.open.delete(id);
+  }
+
+  keepOnly(held) {
+    for (const id of this.open.keys()) if (!held.has(id)) this.settle(id, { gone: true });
   }
 
   withdrawn(id, waiter) {
@@ -810,6 +817,7 @@ function serve(transcript, token) {
         (before, e) =>
           before.then(async () => {
             if (e?.type === "answered" && isText(e.id)) return void approvals.settle(e.id, { gone: true });
+            if (e?.type === "hello" && Array.isArray(e.held)) approvals.keepOnly(new Set(e.held));
             const needsRows = e?.type === "turn" || e?.type === "text" || e?.type === "thinking" || (e?.type === "hello" && Array.isArray(e.queued));
             live.take(e, needsRows ? (await saved()).rows : []);
           }),
@@ -881,9 +889,14 @@ function serve(transcript, token) {
     const asked = (path, method, query = []) =>
       req.method === method && url.pathname === path && [...url.searchParams.keys()].every((k) => query.includes(k)) && holds(req.headers[TOKEN_HEADER], token);
     if (asked("/conversation", "GET", ["version"])) {
-      if (req.headers[ON_SCREEN_HEADER] === "1") approvals.seen(Date.now());
+      const onScreen = req.headers[ON_SCREEN_HEADER] === "1";
       const version = /^\d+$/.test(url.searchParams.get("version") ?? "") ? Number(url.searchParams.get("version")) : null;
-      return void inTurn(() => conversation(version).then((body) => answer(200, body), failed));
+      return void inTurn(() =>
+        conversation(version).then((body) => {
+          if (onScreen) approvals.seen(Date.now());
+          answer(200, body);
+        }, failed),
+      );
     }
     // A take-out's answer waits outside the turn for the report that settles it.
     const posted = (work) =>
