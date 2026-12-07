@@ -2507,10 +2507,10 @@ let skew = 0;
 Date.now = () => realNow() + skew;
 const approvalBox = (view) => byId(view.render(), "campfire-approval");
 // A key on the approval, pressed once it has stood long enough to be read unless `atOnce`; whether it stopped there.
-const approvalKey = (view, cx, key, { atOnce = false, held = false } = {}) => {
+const approvalKey = (view, cx, key, { atOnce = false, held = false, modifiers = {} } = {}) => {
   if (!atOnce) skew += chat.APPROVAL_ARM_MS;
   const stopped = cx.stopped;
-  cx.call((own) => approvalBox(view).with.on_key_down[0]({ key, keystroke: key, modifiers: {}, is_held: held }, own));
+  cx.call((own) => approvalBox(view).with.on_key_down[0]({ key, keystroke: key, modifiers, is_held: held }, own));
   return cx.stopped > stopped;
 };
 const openWith = (approvals, more = {}) => ({ ...APPROVALS.open, live: { ...APPROVALS.open.live, approvals }, ...more });
@@ -2565,11 +2565,16 @@ test("a sub-agent's request names the agent", async () => {
   assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "Bash · vom Agenten Tests prüfen (general-purpose)");
 });
 
-test("the number keys answer a request, as do the arrow keys and Enter, a click, and Esc, which refuses; each answer goes to the helper process as its choice", async () => {
+test("the number keys answer a request, as do the arrow keys and Enter, a click, and Esc, which refuses; each answer goes to the helper process as its choice; a key held with a modifier goes on to herdr", async () => {
   for (const [how, choice] of [["1", "once"], ["2", "always"], ["3", "reject"], ["down down enter", "reject"], ["down up enter", "once"], ["click", "always"], ["escape", "reject"]]) {
     const { view, cx, host } = await liveChat({}, openWith([COMMAND.served]));
     assert.ok(!approvalKey(view, cx, "a"), "other keys go on to herdr");
     assert.ok(!approvalKey(view, cx, "4"), "a number it does not offer");
+    for (const modifier of ["control", "alt", "platform", "shift"]) {
+      for (const key of ["1", "enter"]) assert.ok(!approvalKey(view, cx, key, { modifiers: { [modifier]: true } }), `${modifier}+${key} goes on to herdr`);
+    }
+    await settle();
+    assert.deepEqual(replies(host), [], "no answer from a key with a modifier");
     if (how === "click") click(view, cx, "campfire-approval-always");
     else for (const key of how.split(" ")) assert.ok(approvalKey(view, cx, key), `${key} is the approval's`);
     await settle();
@@ -2608,6 +2613,22 @@ test("while a request shows it has the keyboard; after the answer the keyboard i
   approvalKey(view, cx, "1");
   assert.equal(host.keyboard, "field");
   assert.equal(approvalBox(view), null);
+});
+
+test("a request that comes while the terminal's pane has the keyboard leaves it there; the request takes it once the chat's pane gets it", async () => {
+  const live = await liveChat({ focus: { pane: "p-term", terminal: TERM } });
+  const { view, cx, host } = live;
+  view.render();
+  await cx.fire();
+  await polled(live, openWith([COMMAND.served]), false);
+  view.render();
+  await cx.fire();
+  assert.ok(approvalBox(view), "it stands in the chat");
+  assert.notEqual(host.keyboard, "approval");
+  host.focus = { pane: "p-chat", terminal: null };
+  view.render();
+  await cx.fire();
+  assert.equal(host.keyboard, "approval");
 });
 
 test("the text field is locked while a request is open: it sends nothing and offers no Senden, and Stop still stands", async () => {
