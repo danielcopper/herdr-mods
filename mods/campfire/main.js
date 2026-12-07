@@ -148,14 +148,13 @@ export class Stopper {
     const terminal = this.chat.terminal;
     if (!terminal || !onThisMachine(terminal)) return this.chat.tell(VERBS.stop, {});
     // At an idle prompt a second Escape within about half a second opens Rewind or clears the prompt.
-    if (!this.running()) return { ok: true };
-    const status = this.status();
-    if (this.last?.status === status && Date.now() - this.last.at < STOP_REPEAT_MS) return { ok: true };
-    const press = { status, at: Date.now() };
-    this.last = press;
+    if (!this.running()) return this.answering() ? this.chat.tell(VERBS.stop, {}) : { ok: true };
+    if (this.last !== null && Date.now() - this.last < STOP_REPEAT_MS) return { ok: true };
+    const at = Date.now();
+    this.last = at;
     const pressed = await hc(["keys", terminal, "esc"]).then((ran) => ran.code === 0, () => false);
     if (!pressed) {
-      if (this.last === press) this.last = null;
+      if (this.last === at) this.last = null;
       return this.chat.tell(VERBS.stop, {});
     }
     for (let i = 0; i < STOP_CHECKS; i++) {

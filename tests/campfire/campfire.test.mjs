@@ -1945,7 +1945,7 @@ test('"Stopp" stands beside the field also while the session waits on the person
   assert.deepEqual(posted(host), []);
 });
 
-test('"Stopp" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt', async () => {
+test('"Stopp" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   for (const status of ["idle", "done"]) {
     host.agentList = [{ address: TERM, status }, { address: "t9", status: "working" }];
@@ -1953,14 +1953,14 @@ test('"Stopp" presses Escape only while herdr reports the terminal working or wa
     await settle();
   }
   assert.deepEqual(pressedKeys(host), []);
-  assert.deepEqual(posted(host), []);
+  assert.deepEqual(posted(host), [["/stop", {}], ["/stop", {}]]);
   host.agentList = [{ address: TERM, status: "working" }];
   click(view, cx, "campfire-stop");
   await settle();
   assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
 });
 
-test('one Escape per press of "Stopp": the next only once herdr reports the terminal in another state or a second has passed', async () => {
+test('one Escape per press of "Stopp": the next only a second after the last, whatever herdr reports meanwhile', async () => {
   const { view, cx, host } = await liveChat();
   const realNow = Date.now;
   let now = 50_000;
@@ -1971,11 +1971,11 @@ test('one Escape per press of "Stopp": the next only once herdr reports the term
     assert.equal(await press(), 1);
     assert.equal(await press(), 1);
     host.agentList = [{ address: TERM, status: "blocked" }];
-    assert.equal(await press(), 2);
+    assert.equal(await press(), 1);
     now += chat.STOP_REPEAT_MS - 1;
-    assert.equal(await press(), 2);
+    assert.equal(await press(), 1);
     now += 1;
-    assert.equal(await press(), 3);
+    assert.equal(await press(), 2);
   } finally {
     Date.now = realNow;
   }

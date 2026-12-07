@@ -169,13 +169,16 @@ shows; a chat the swap opens shows the chat.
   waits on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog
   it raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
   lists no agent for it, while the helper process says an answer runs), never idle or done, and once per press: the next
-  only once herdr reports another state or a second has passed. Where herdr does not report the terminal idle within 3
-  seconds, a line above the field says the answer did not stop. Where `hc` fails, or the terminal is on another machine,
-  campfire-claude ends the conversation's running turn with `$.turn.abort` instead, never a sub-agent's; a stop that
-  stops nothing shows its reason above the field until the session is idle. Ctrl+Enter stops the same way and sends its
-  message once the answer has stopped. A message the person types in the terminal while an answer runs shows as their
-  bubble too. A message from the field expands no `@` file mentions and no pasted images, and the terminal shows it as a
-  plugin's prompt.
+  only a second after the last, whatever herdr reports meanwhile. Where herdr does not report the terminal idle within 3
+  seconds, a line above the field says the answer did not stop. Where `hc` fails, where the terminal is on another
+  machine, and where herdr reports it idle or done while the helper process still says an answer runs, campfire-claude
+  ends the conversation's running turn with `$.turn.abort` instead, never a sub-agent's; a stop that stops nothing shows
+  its reason above the field until the session is idle. Ctrl+Enter stops the same way; it sends its message once herdr
+  no longer reports the terminal working or waiting (where herdr lists no agent for it: once the helper process no
+  longer says an answer runs), or once campfire-claude has answered the `$.turn.abort`, or after the 3 seconds with the
+  line, or at once for a press within a second of the last; campfire-claude holds it until the session is idle anyway. A
+  message the person types in the terminal while an answer runs shows as their bubble too. A message from the field
+  expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's prompt.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
