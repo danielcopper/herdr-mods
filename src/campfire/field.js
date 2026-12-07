@@ -115,10 +115,13 @@ export class Field {
   cutOrArm(cx) {
     const { start, end } = this.input.selected_range();
     if (start === end) {
+      if (!this.offersLane(LANES.queue)) return;
       this.armed = true;
       return cx.notify();
     }
     cx.write_to_clipboard(this.input.value().slice(start, end));
+    // replace() empties every cursor's selection; set_selected_range keeps only the one copied.
+    this.input.set_selected_range({ start, end });
     this.input.replace("");
   }
 

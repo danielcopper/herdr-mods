@@ -132,12 +132,13 @@ shows; a chat the swap opens shows the chat.
   is gone (its program ended, or it was killed) closes itself, so no hidden pane stays behind.
 - In the text field, Enter sends the text as it is to the steer lane and empties the field: into the running answer,
   after the tool calls under way, or as a turn of its own while the session is idle. Ctrl+X, then Enter, or Alt+Enter
-  (pi's key) sends it to the queue lane: campfire-claude holds it until the session is idle. After Ctrl+X a line above
-  the field says that Enter now queues and Esc cancels, until Enter, Esc or another key, which then does what it does;
-  there is no time limit. Ctrl+X with text selected cuts it, as the field's own Ctrl+X does. Ctrl+Enter sends now, as
-  Claude Code's `chat:sendNow`: the queued messages leave campfire-claude's queue, the running answer stops, and their
-  texts and the field's go to the session as one message once it has stopped (offered only where the helper names
-  `stop`, `send` and the queue lane; Claude Code's move of backgroundable work to the background has no counterpart).
+  (pi's key) sends it to the queue lane: campfire-claude holds it until the session is idle. After Ctrl+X (where the
+  helper names the queue lane) a line above the field says that Enter now queues and Esc cancels, until Enter, Esc or
+  another key, which then does what it does; there is no time limit. Ctrl+X with text selected cuts it, as the field's
+  own Ctrl+X does; with several cursors it cuts the selection of the last one only. Ctrl+Enter sends now, as Claude
+  Code's `chat:sendNow`: the queued messages leave campfire-claude's queue, the running answer stops, and their texts
+  and the field's go to the session as one message once it has stopped (offered only where the helper names `stop`,
+  `send` and the queue lane; Claude Code's move of backgroundable work to the background has no counterpart).
   Shift+Enter adds a line. The up arrow in an empty field brings back your last message, again the one before, and the
   down arrow the later ones and the empty field; slash commands and shell commands (`!`) are left out, and once the text
   brought back is changed the arrows move the cursor again. Esc gives the keyboard to the conversation (after Ctrl+X it
@@ -238,7 +239,8 @@ shows; a chat the swap opens shows the chat.
   textarea reports Ctrl+Enter apart from Enter (`secondary`); with the bindings dropped, Ctrl+X cuts and the Enter after
   it steers.
 - The chat binds Ctrl+X alone, not the two-key Ctrl+X Enter: the textarea's own Ctrl+X cut no longer runs, so the chat
-  cuts a selection itself (`selected_range`, `cx.write_to_clipboard` and `replace` of herdr's textarea). A key the
+  cuts a selection itself (`selected_range`, `cx.write_to_clipboard`, `set_selected_range` and `replace` of herdr's
+  textarea; `replace` alone would empty every cursor's selection, `selected_range` names only the last one's). A key the
   field's own bindings take (Backspace, the arrow keys) reaches no handler of the chat as it goes down, so it ends a
   Ctrl+X when it is let go. herdr's own keys (`keys.json`) bind no Ctrl+X and no Alt+Enter by default.
 - An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the

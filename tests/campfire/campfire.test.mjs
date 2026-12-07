@@ -72,11 +72,16 @@ function textarea(host, opts) {
       range = { start: 0, end: 0 };
     },
     selected_range: () => ({ ...range }),
+    // A second selection after the active one, as a person's second cursor makes; set_selected_range removes it.
+    otherSelection: null,
     set_selected_range: (r) => {
       if (!(Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 0 && r.start <= r.end && r.end <= value.length)) throw new Error("token range is outside the document or empty");
       range = { ...r };
+      area.otherSelection = null;
     },
     replace: (text) => {
+      const other = area.otherSelection;
+      if (other) value = `${value.slice(0, other.start)}${text}${value.slice(other.end)}`;
       value = `${value.slice(0, range.start)}${text}${value.slice(range.end)}`;
       range = { start: range.start + text.length, end: range.start + text.length };
       on.change?.({}, { notify: () => {} });
@@ -1801,6 +1806,12 @@ test("Ctrl+X with text selected in the field cuts it, as the field's own Ctrl+X 
   assert.equal(host.field.value(), "Welt");
   assert.deepEqual(host.field.selected_range(), { start: 0, end: 0 });
   assert.equal(armedLine(view), null);
+  host.field.type("Hallo Welt Ende", cx);
+  host.field.set_selected_range({ start: 0, end: 6 });
+  host.field.otherSelection = { start: 11, end: 15 };
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  assert.equal(cx.clipboard, "Hallo ");
+  assert.equal(host.field.value(), "Welt Ende", "with several cursors it cuts only what it copied");
 });
 
 test("where herdr dropped the field's keys after a Ctrl+X, the field's own Enter still queues", async () => {
@@ -2239,7 +2250,7 @@ test('a message whose sending failed in the chat goes back into the field with "
   for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
 });
 
-test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane, Alt+Enter and Ctrl+X Enter send nothing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane, Alt+Enter sends nothing and Ctrl+X promises no queueing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
   const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
   assert.ok(capabilities);
   const live = await liveChat({}, bare);
@@ -2252,7 +2263,7 @@ test('the chat offers only the verbs and lanes the helper process names: without
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.queue);
   act(view, cx, chat.FIELD_ACTIONS.queueNext);
-  act(view, cx, chat.FIELD_ACTIONS.send);
+  assert.equal(armedLine(view), null, "no line promising a queue the helper does not offer");
   act(view, cx, chat.FIELD_ACTIONS.sendNow);
   await settle();
   assert.deepEqual(posted(host), []);
