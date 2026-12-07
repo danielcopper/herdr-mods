@@ -202,7 +202,7 @@ export class Field {
     const queued = this.offers(VERBS.discard) ? this.shownAbove().filter((m) => m.state === "queued") : [];
     const text = this.taken(cx, queued.length > 0);
     if (text === null) return;
-    const stopping = this.answering;
+    const stopping = this.answering || this.stopper.reportsRunning();
     cx.spawn(async (cx) => {
       const texts = [];
       let problem = "";

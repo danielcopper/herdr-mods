@@ -1962,6 +1962,18 @@ test('"Stopp" stands beside the field also while herdr reports the terminal work
   assert.equal(byId(view.render(), "campfire-field-problem"), null);
 });
 
+test("Ctrl+Enter stops by the stop button's rule: also while herdr reports the terminal working with no answer running, and sends once it is idle", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.agentList = [{ address: TERM, status: "working" }];
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.deepEqual(posted(host), []);
+  await wentIdle(host, cx);
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
+});
+
 test('"Stopp" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   for (const status of ["idle", "done"]) {
