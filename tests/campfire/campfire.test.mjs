@@ -2088,9 +2088,9 @@ test('where hc cannot press Escape, or the terminal is on another machine, "Stop
   assert.equal(pressedKeys(host).length, 2);
 });
 
-test('while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field: "Stopp" has no answer to end; nor while campfire-claude is not connected', async () => {
+test('where herdr lists no agent for the terminal, the helper process decides: while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field, and while campfire-claude is not connected no "Stopp" shows; where herdr reports the terminal waiting, "Stopp" stands there', async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
-  const { view } = live;
+  const { view, host } = live;
   const waiting = (served, more = {}) => ({ ...served, live: { ...served.live, state: "waiting", ...more } });
   await polled(live, waiting(SENT_MESSAGES.served.stopped), false);
   assert.equal(byId(view.render(), "campfire-stop"), null);
@@ -2099,6 +2099,10 @@ test('while the session waits on the person with no answer running, as on a dial
   assert.ok(byId(view.render(), "campfire-stop"));
   await polled(live, waiting(LIVE_ANSWER.served.thinking, { connected: false }), false);
   assert.equal(byId(view.render(), "campfire-stop"), null);
+  await polled(live, waiting(SENT_MESSAGES.served.stopped), false);
+  host.agentList = [{ address: TERM, status: "blocked" }];
+  assert.ok(byId(view.render(), "campfire-stop"));
+  assert.equal(byId(view.render(), "campfire-send"), null);
 });
 
 test("the up arrow in the empty field brings back the person's last message, again the one before, and down the later ones and the empty field; commands are left out, and an edited message moves the cursor again", async () => {
