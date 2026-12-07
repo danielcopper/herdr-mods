@@ -14,28 +14,29 @@
 //
 // The chat's verbs (docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md):
 // POST /send takes { id, text, lane }, a message the chat sends, its lane
-// "steer" (into the running answer, or a turn of its own while the session
-// is idle) or "queue" (to wait until the session is idle); sent to the steer
+// "steer" (into the running answer, or a turn of its own while the session is
+// idle) or "queue" (to wait until the session is idle); sent to the steer
 // lane, a queued message leaves the queue. POST /stop {} stops the running
-// answer. POST /reply { id, choice } answers an approval with one of its
-// choices: "once", "always" (only where it names a rule) or "reject";
-// 409 { error } where it is no longer open. POST /take-back { id } and POST /discard { id } take a queued,
+// answer. POST /take-back { id } and POST /discard { id } take a queued,
 // failed or returned message out of what the helper holds, the chat putting
-// its text back into the text field or dropping it. The helper hands each
-// to the Claude Code mod as a line on stdout,
+// its text back into the text field or dropping it. The helper hands each to
+// the Claude Code mod as a line on stdout,
 // "campfire-helper: <send|stop|take-back|discard> <JSON>" (a take-back or
 // discard only of a queued message). A take-back or discard of a queued
 // message is answered only once the mod reports it took the message out of
 // its queue ("taken-out": {}) or that the session had taken it ("went":
-// { went: true }, the message then served as sent); one of a message the
-// chat sent that is not queued, or that the helper served as sent and has
-// let go since, is answered { went: true } at once; with no report within
-// 5 s, 504 { error }, and a take-out the mod reports later serves the
-// message as returned, also where a hello meant it failed meanwhile. It
-// answers 409 { error } to a /send of a message it holds that it cannot send
-// again or whose take-out is under way, to a /take-back or /discard of an id
-// it holds no queued, failed or returned message of, and to one of a message
-// whose take-out is under way.
+// { went: true }, the message then served as sent); one of a message the chat
+// sent that is not queued, or that the helper served as sent and has let go
+// since, is answered { went: true } at once; with no report within 5 s,
+// 504 { error }, and a take-out the mod reports later serves the message as
+// returned, also where a hello meant it failed meanwhile. It answers
+// 409 { error } to a /send of a message it holds that it cannot send again or
+// whose take-out is under way, to a /take-back or /discard of an id it holds
+// no queued, failed or returned message of, and to one of a message whose
+// take-out is under way. POST /reply { id, choice } answers an approval with
+// one of its choices, "once", "always" (only where it names a rule) or
+// "reject", as the answer to the mod's waiting /ask; 409 { error } where it
+// is no longer open.
 //
 // POST /ask { id, tool, command, description?, fields?, rule?, agent?,
 // onScreenOnly? } is the Claude Code mod holding an approval for the chat:
