@@ -95,15 +95,16 @@ credentials.
   state again every 5 seconds, one request at a time, until one gets through. It takes the chat's messages, stops,
   take-backs and discards from its helper's standard output, and only while that helper runs, and holds the session's
   permission requests (also a sub-agent's, while a chat is on screen) for the chat: it sends each to the helper with
-  `POST http://127.0.0.1:<port>/ask` and the token, as the tool, the call's whole input (for Claude Code's own tools the
-  field its dialog heads with, the description and every other field by its name, such as an edit's old and new text;
-  for any other tool the input as JSON), the rule the session suggests as text and the sub-agent's name (the description
-  and type the session lists the agent with), and applies the chat's answer: allow, allow with the suggested rules and
-  folders (a change of mode only where the suggestion holds nothing else), or refuse; it holds none a person's own
-  `PermissionRequest` hook decided, and no question or plan approval, and reports for each take-back or discard whether
-  it took the message out of its queue or the session had already taken it: it submits a message to the session as the
-  person's own words (`$.prompt.submit({ text, asUser: true })`), which expands no `@` file mention and no image, and a
-  stop ends the conversation's running turn (`$.turn.abort`).
+  `POST http://127.0.0.1:<port>/ask` and the token, as the tool, the call's whole input (for a tool whose dialog heads
+  with a command, file, address, search or pattern, that field, the description and every other field by its name, such
+  as an edit's old and new text; for any other tool, Agent and Skill among them, the input as JSON), the rule the
+  session suggests as text and the sub-agent's name (the description and type the session lists the agent with), and
+  applies the chat's answer: allow, allow with the suggested rules and folders (a change of mode only where the
+  suggestion holds nothing else), or refuse; it holds none a person's own `PermissionRequest` hook decided, and no
+  question or plan approval, and reports for each take-back or discard whether it took the message out of its queue or
+  the session had already taken it: it submits a message to the session as the person's own words
+  (`$.prompt.submit({ text, asUser: true })`), which expands no `@` file mention and no image, and a stop ends the
+  conversation's running turn (`$.turn.abort`).
 - **The helper process** reads the session's transcript (the file Claude Code names for the session, under
   `~/.claude/projects/`, or `CLAUDE_CONFIG_DIR`'s `projects/` where that is set) again once its size or time changes,
   and serves only the text of the messages typed at the prompt (a slash command as its name and arguments, a shell

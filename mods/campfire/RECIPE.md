@@ -185,20 +185,20 @@ shows; a chat the swap opens shows the chat.
   queued messages stand: the tool, and for a sub-agent's "vom Agenten" with the description of the Agent call that
   started it and its type, as the session lists its agents (its type alone where it does not), with "1 von 2" where
   several are open, the oldest shown; then all the call would do, in full, in an area that scrolls where it is long: for
-  Claude Code's own tools the field its dialog heads with (the command, file, address, search or pattern), the
-  description, and every other field of the call under its name (an edit's old and new text, a file's content), for any
-  other tool its whole input as JSON; then "Möchtest du fortfahren?" and the answers "1. Ja", "2. Ja, und …" and "3.
-  Nein". The second names what it applies: the suggested rules and folders, a change of mode only where the suggestion
-  holds nothing else; with no suggestion there is none, and "Nein" is 2. The number keys, the arrow keys and Enter, or a
-  click answer it, Esc refuses; a key in the first half second after a request shows (as it comes, or once the one
-  before was answered), or a key held down, answers nothing, and a click answers at once. While it is open it has the
-  keyboard, after the answer the keyboard goes back to the field (or to the next approval), and the field is locked as a
-  whole, as the terminal takes no message while its dialog is open: its own text goes nowhere, it offers no "Senden",
-  and a held message offers no "Jetzt senden"; "Zurück ins Feld", "Verwerfen" and "Stop" still stand. A refusal of the
-  conversation's own request stops the running answer (`deny` with `interrupt`); a refused sub-agent's request lets the
-  agent go on (`deny`). The chat sends `POST /reply` with the choice `once`, `always` or `reject`; a reply the helper
-  refuses, as for an approval the terminal answered meanwhile, shows its reason above the field until that approval
-  leaves. Only a helper that names `reply` among its capabilities gets approvals drawn.
+  a tool whose dialog heads with a command, file, address, search or pattern, that field, the description, and every
+  other field of the call under its name (an edit's old and new text, a file's content), for any other tool, Agent and
+  Skill among them, its whole input as JSON; then "Möchtest du fortfahren?" and the answers "1. Ja", "2. Ja, und …" and
+  "3. Nein". The second names what it applies: the suggested rules and folders, a change of mode only where the
+  suggestion holds nothing else; with no suggestion there is none, and "Nein" is 2. The number keys, the arrow keys and
+  Enter, or a click answer it, Esc refuses; a key in the first half second after a request shows (as it comes, or once
+  the one before was answered), or a key held down, answers nothing, and a click answers at once. While it is open it
+  has the keyboard, after the answer the keyboard goes back to the field (or to the next approval), and the field is
+  locked as a whole, as the terminal takes no message while its dialog is open: its own text goes nowhere, it offers no
+  "Senden", and a held message offers no "Jetzt senden"; "Zurück ins Feld", "Verwerfen" and "Stop" still stand. A
+  refusal of the conversation's own request stops the running answer (`deny` with `interrupt`); a refused sub-agent's
+  request lets the agent go on (`deny`). The chat sends `POST /reply` with the choice `once`, `always` or `reject`; a
+  reply the helper refuses, as for an approval the terminal answered meanwhile, shows its reason above the field until
+  that approval leaves. Only a helper that names `reply` among its capabilities gets approvals drawn.
 - campfire-claude holds the conversation's own permission requests (`classic.PermissionRequest`) whenever a helper
   process is reachable and its reports get through; with none it passes the request to the terminal at once. The
   terminal's dialog stays open meanwhile, and whichever answers first wins: when the session stops waiting on the

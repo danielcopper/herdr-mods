@@ -472,7 +472,7 @@ function sortedKeys(value: unknown): unknown {
 // The terminal's dialog names no request: it ties to one by its tool and input alone.
 export const askKey = (tool: string, input: unknown): string => `${tool}\n${JSON.stringify(sortedKeys(input)) ?? ''}`
 
-// The field the dialog of each of Claude Code's own tools heads with.
+// The field Claude Code's dialog heads with, for the tools that have one.
 const HEADLINES: Record<string, string> = {
   Bash: 'command',
   PowerShell: 'command',

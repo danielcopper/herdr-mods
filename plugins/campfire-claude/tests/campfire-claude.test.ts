@@ -1259,7 +1259,7 @@ test("a sub-agent's request names the agent by the description of the Agent call
   expect(await result).toEqual({ decision: folder.decisions.reject })
 })
 
-test("a built-in tool's request is held with the field its dialog heads with and every other field of its input below it, an edit's old and new text and a file's content in full; any other tool's with its whole input as JSON", async ($, on) => {
+test("a request of a tool whose dialog heads with a field is held with that field and every other field of its input below it, an edit's old and new text and a file's content in full; any other tool's with its whole input as JSON", async ($, on) => {
   const { edit, replace, other } = APPROVALS
   const engine = await chatting($, on, { status: { now: 'waiting' } })
   for (const sequence of [edit, replace, other] as const) {
