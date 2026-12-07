@@ -154,7 +154,7 @@ export class Field {
 
   recall(older, cx) {
     const history = historyOf(this.chat.rows);
-    const at = this.recalled ? this.recalled.at + (older ? 1 : -1) : older ? 0 : -1;
+    const at = (this.recalled?.at ?? -1) + (older ? 1 : -1);
     if (at >= history.length) return;
     if (at < 0) {
       this.recalled = null;
@@ -345,7 +345,10 @@ export class Field {
       : sends && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
     const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
-      .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => (cx.stop_propagation(), this.pressed(action, cx))), el))
+      .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {
+        cx.stop_propagation();
+        this.pressed(action, cx);
+      }), el))
       // A key a binding takes reaches neither: the field's own (Backspace, arrows) end the Ctrl+X at their release.
       .on_key_down((e, cx) => e.key !== "enter" && this.otherKey(cx))
       .on_key_up((e, cx) => e.key !== "x" && this.otherKey(cx))
