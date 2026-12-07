@@ -4,6 +4,8 @@ import { onThisMachine } from "../../lib/machine.js";
 export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
+export const VERBS = { send: "send", stop: "stop", takeBack: "take-back", discard: "discard" };
+export const NO_CAPABILITIES = { verbs: [], lanes: [] };
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
 // A terminal of another machine is not served yet.
@@ -21,6 +23,9 @@ function conversationRequest(address, version) {
 
 const KINDS = new Set(["user", "answer", "output", "thinking"]);
 const STATES = new Set(["busy", "waiting", "idle"]);
+const isMessage = (m) =>
+  typeof m?.id === "string" && typeof m.text === "string" && (m.state === "queued" || m.state === "returned" || (m.state === "failed" && typeof m.reason === "string"));
+const words = (list) => (Array.isArray(list) ? list.filter((w) => typeof w === "string") : []);
 const isRow = (row) =>
   typeof row?.id === "string" && KINDS.has(row.kind) && typeof row.text === "string" && (row.ms === undefined || (row.kind === "thinking" && Number.isFinite(row.ms)));
 
@@ -40,21 +45,45 @@ function parseConversation(text, asked) {
   const liveRows = readRows(Array.isArray(live?.rows) ? live.rows : []);
   return {
     version,
+    capabilities: { verbs: words(answer?.capabilities?.verbs), lanes: words(answer?.capabilities?.lanes) },
     ...(Array.isArray(rows) ? readRows(rows) : {}),
-    live: { connected: live?.connected === true, state: STATES.has(live?.state) ? live.state : "idle", rows: liveRows.rows, dropped: liveRows.dropped },
+    live: {
+      connected: live?.connected === true,
+      state: STATES.has(live?.state) ? live.state : "idle",
+      answering: live?.answering === true,
+      rows: liveRows.rows,
+      dropped: liveRows.dropped,
+      messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],
+      unstopped: typeof live?.unstopped === "string" ? live.unstopped : "",
+    },
   };
 }
 
-function helperError(body) {
+function jsonOf(body) {
   try {
-    const error = JSON.parse(body)?.error;
-    return typeof error === "string" ? error.trim() : "";
+    return JSON.parse(body);
   } catch {
-    return "";
+    return null;
   }
 }
 
+function helperError(body) {
+  const error = jsonOf(body)?.error;
+  return typeof error === "string" ? error.trim() : "";
+}
+
 const helperFailure = (status, body) => helperError(body) || `der Helper-Prozess antwortete mit ${status}`;
+
+export async function tellHelper(address, verb, body) {
+  const [, origin, token] = HELPER_ADDRESS.exec(address);
+  try {
+    const response = await fetch(`${origin}/${verb}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const said = await response.text();
+    return response.ok ? { ok: true, went: jsonOf(said)?.went === true } : { ok: false, reason: helperFailure(response.status, said) };
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
+}
 
 export async function askHelper(address, version = null) {
   try {

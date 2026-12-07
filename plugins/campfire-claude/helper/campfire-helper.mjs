@@ -11,20 +11,55 @@
 // of the session as it happens (plugins/campfire-claude/hooks/register.ts),
 // its reports numbered from 1.
 //
-// GET /conversation answers { version, rows: [{ id, kind, text }], live:
-// { connected, state, rows } }. rows: kind "user" for a message the person
-// typed or a command they ran, "answer" for an answer's text, "output" for
-// what a built-in or shell command wrote, in the order the transcript holds
+// The chat's verbs (docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md):
+// POST /send takes { id, text, lane }, a message the chat sends, its lane
+// "steer" (into the running answer, or a turn of its own while the session
+// is idle) or "queue" (to wait until the session is idle); sent to the steer
+// lane, a queued message leaves the queue. POST /stop {} stops the running
+// answer. POST /take-back { id } and POST /discard { id } take a queued,
+// failed or returned message out of what the helper holds, the chat putting
+// its text back into the text field or dropping it. The helper hands each
+// to the Claude Code mod as a line on stdout,
+// "campfire-helper: <send|stop|take-back|discard> <JSON>" (a take-back or
+// discard only of a queued message). A take-back or discard of a queued
+// message is answered only once the mod reports it took the message out of
+// its queue ("taken-out": {}) or that the session had taken it ("went":
+// { went: true }, the message then served as sent); one of a message the
+// chat sent that is not queued, or that the helper served as sent and has
+// let go since, is answered { went: true } at once; with no report within
+// 5 s, 504 { error }, and a take-out the mod reports later serves the
+// message as returned, also where a hello meant it failed meanwhile. It
+// answers 409 { error } to a /send of a message it holds that it cannot send
+// again or whose take-out is under way, to a /take-back or /discard of an id
+// it holds no queued, failed or returned message of, and to one of a message
+// whose take-out is under way.
+//
+// GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
+// [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
+// capabilities: the verbs and lanes the Claude Code mod carries out. rows:
+// kind "user" for a message the person typed or a command they ran (that one
+// with command: true), "answer" for an answer's text, "output" for what a
+// built-in or shell command wrote, in the order the transcript holds
 // them, and "thinking" (with its length in ms) for a thinking the mod
 // reported, before the answer it led to, or, where no saved answer follows
 // it in its turn, after the row that was last when the turn ended or the
 // next one began. version changes with rows; asked with ?version=<n> while
 // it is still n, the answer leaves rows out. live:
 // whether the mod is connected (from its hello until a report goes
-// missing or fails), the session's state (busy, waiting or idle),
-// and the rows of the turn under way that the transcript does not hold yet:
-// a thinking (without ms while it lasts) and an answer's text so far. Where
-// it cannot read the transcript, 500 { error }, the error also on stderr.
+// missing or fails), the session's state (busy, waiting or idle), whether an
+// answer runs (a turn of the conversation, not a sub-agent's, that the mod
+// reported started, or its hello named, and has not reported ended), and the
+// rows of the turn under way that the transcript does not hold yet: a
+// thinking (without ms while it lasts), an answer's text so far, and a
+// message the chat sent that the mod is sending or has sent; and, where
+// there are any, messages: [{ id, text, state }], each a message the mod
+// holds until the session is idle ("queued"), could not send ("failed",
+// with its reason), or held when the terminal's conversation changed
+// ("returned", for the chat to take back); and unstopped, the reason the last
+// stop asked for did not stop the running answer, while the session is not
+// idle, until a turn ends or the next stop is asked for.
+// Where it cannot read the transcript, 500 { error }, the error also on
+// stderr.
 
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
@@ -65,7 +100,7 @@ const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
 
 function commandOf(text) {
   const name = COMMAND_NAME.exec(text)?.[1].trim().replace(/^\//, "");
-  if (!name) return text;
+  if (!name) return null;
   const args = COMMAND_ARGS.exec(text)?.[1].trim();
   return args ? `/${name} ${args}` : `/${name}`;
 }
@@ -173,7 +208,7 @@ function codeBlock(text) {
 // Claude Code saves a `!` command and its output as user rows without an origin.
 function shellRowOf(line, text) {
   const command = SHELL_INPUT.exec(text)?.[1].trim();
-  if (command !== undefined) return command ? { id: line.uuid, kind: "user", text: `! ${command}` } : null;
+  if (command !== undefined) return command ? { id: line.uuid, kind: "user", text: `! ${command}`, command: true } : null;
   const output = SHELL_STREAMS.map((stream) => terminalOf(stream.exec(text)?.[1] ?? ""))
     .filter(Boolean)
     .join("\n");
@@ -190,7 +225,7 @@ function textOf(content) {
 // rows without an origin; an output for the terminal only (isDisplayOnly) is
 // saved again as Markdown in the meta row after it.
 function commandRowOf(line, text, displayOnly) {
-  if (COMMAND.test(text)) return { id: line.uuid, kind: "user", text: commandOf(text) };
+  if (COMMAND.test(text)) return { id: line.uuid, kind: "user", text: commandOf(text) ?? text, command: true };
   const output = outputOf(text);
   if (output === undefined) return null;
   if (line.isDisplayOnly) {
@@ -200,15 +235,27 @@ function commandRowOf(line, text, displayOnly) {
   return output ? { id: line.uuid, kind: "output", text: hardBreaks(output) } : null;
 }
 
+// A plugin's prompt submitted as the person's own words is one: campfire-claude submits the chat's messages so.
+const typedBy = (origin) => origin?.kind === "human" || (origin?.kind === "plugin" && origin.asUser === true);
+
 function userRowOf(line, displayOnly) {
   const text = textOf(line.message?.content);
   if (line.isMeta) return displayOnly.has(line.parentUuid) && text.trim() ? { id: line.uuid, kind: "output", text } : null;
-  if (line.origin?.kind === "human") {
-    const typed = commandOf(text);
-    return typed.trim() ? { id: line.uuid, kind: "user", text: typed } : null;
+  if (typedBy(line.origin)) {
+    const command = commandOf(text);
+    if (command) return { id: line.uuid, kind: "user", text: command, command: true };
+    return text.trim() ? { id: line.uuid, kind: "user", text } : null;
   }
   if (line.origin) return null;
   return SHELL.test(text) ? shellRowOf(line, text) : commandRowOf(line, text, displayOnly);
+}
+
+// Claude Code saves a message that went into a running answer as an attachment of that answer's turn.
+function sentInRowOf(line) {
+  const sent = line.attachment;
+  if (sent?.type !== "queued_command" || sent.commandMode !== "prompt" || !typedBy(sent.origin)) return null;
+  const text = textOf(sent.prompt);
+  return text.trim() ? { id: line.uuid, kind: "user", text } : null;
 }
 
 function rowOf(line, displayOnly) {
@@ -217,6 +264,7 @@ function rowOf(line, displayOnly) {
     return commandRowOf(line, line.content, displayOnly);
   }
   if (line.type === "user") return userRowOf(line, displayOnly);
+  if (line.type === "attachment") return sentInRowOf(line);
   if (line.type === "assistant") {
     const text = textOf(line.message?.content);
     return text.trim() ? { id: line.uuid, kind: "answer", text } : null;
@@ -311,6 +359,18 @@ function savedRows(path) {
 }
 
 const STATES = new Set(["busy", "waiting", "idle"]);
+const MESSAGE_EVENTS = new Set(["queued", "sent", "unsent"]);
+const SHOWN_MESSAGES = new Set(["queued", "failed", "returned"]);
+const NOT_HELD = "campfire-claude hält sie nicht mehr";
+const NO_ANSWER = "campfire-claude hat nicht geantwortet";
+const SENT_ALREADY = "sie ist schon gesendet";
+const TAKING_OUT = "campfire-claude nimmt sie gerade heraus";
+const NOT_THERE = "der Helper-Prozess hält sie nicht";
+const HOLD_MS = 5000;
+const LEFT = new Set(["taken-out", "went"]);
+const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] };
+const LANES = new Set(CAPABILITIES.lanes);
+const userIds = (rows) => new Set(rows.filter((r) => r.kind === "user").map((r) => r.id));
 const isText = (v) => typeof v === "string";
 const isTime = (v) => Number.isFinite(v);
 
@@ -318,7 +378,9 @@ const isTime = (v) => Number.isFinite(v);
 // the turn under way (thinking, an answer's text; a tool call only ends the
 // block before it), and the finished thinking kept. An answer block counts
 // as saved once the transcript holds an answer of the same text that was
-// not there when its turn began.
+// not there when its turn began. A message the chat sent stays until the
+// transcript holds a row of the person's of its text that was not there when
+// it was sent, or the mod has sent it and a turn ends.
 class Live {
   connected = false;
   status = "idle";
@@ -329,6 +391,14 @@ class Live {
   lastAt = 0;
   seq = 0;
   skipping = false;
+  messages = new Map();
+  dropped = new Set();
+  delivered = new Set();
+  leaving = new Map();
+  claimed = new Set();
+  order = 0;
+  unstopped = null;
+  runningTurn = null;
 
   numbered(seq) {
     if (!Number.isInteger(seq)) return;
@@ -342,6 +412,7 @@ class Live {
   broken() {
     this.connected = false;
     this.turn = null;
+    this.runningTurn = null;
     this.skipping = true;
   }
 
@@ -379,19 +450,123 @@ class Live {
     if (!block) {
       this.close(this.stepBlocks(e), e.at);
       const kind = e.type === "text" ? "answer" : "thinking";
-      block = { id: `${kind}-${++this.counts[kind]}`, kind, step: e.step, index: e.index, text: "", at: e.at };
+      block = { id: `${kind}-${++this.counts[kind]}`, kind, step: e.step, index: e.index, text: "", at: e.at, order: ++this.order };
       this.turn.blocks.push(block);
     }
     if (block.end === undefined) block.text += e.text;
   }
 
-  take(e, rows) {
-    if (e?.type === "hello" || e?.type === "state") {
-      if (e.type === "hello") this.connected = true;
-      if (STATES.has(e.state)) this.status = e.state;
-      return;
+  send(id, text, lane, rows) {
+    const state = this.messages.get(id)?.state;
+    if (state !== undefined && state !== "failed" && !(state === "queued" && lane === "steer")) return false;
+    this.dropped.delete(id);
+    this.messages.set(id, { id, text, state: "sending", order: ++this.order, known: userIds(rows) });
+    return true;
+  }
+
+  leave(id, verb) {
+    if (this.leaving.get(id)?.late === false) return null;
+    const entry = { verb, late: false };
+    entry.done = new Promise((answer) => (entry.answer = answer));
+    this.leaving.set(id, entry);
+    return entry;
+  }
+
+  left(e) {
+    const entry = this.leaving.get(e.id);
+    const message = this.messages.get(e.id);
+    this.leaving.delete(e.id);
+    const held = message?.state === "queued" || message?.state === "failed";
+    if (held) delete message.reason;
+    if (e.type === "went") {
+      if (held) Object.assign(message, { state: "sent", order: ++this.order });
+      return entry?.late ? undefined : entry?.answer({ went: true });
     }
-    if (!isText(e?.turn) || !isTime(e.at)) return;
+    if (held && entry?.late) message.state = "returned";
+    else if (held) {
+      this.messages.delete(e.id);
+      this.dropped.add(e.id);
+    }
+    if (entry && !entry.late) entry.answer({});
+  }
+
+  takeOut(id) {
+    const state = this.messages.get(id)?.state;
+    if (!SHOWN_MESSAGES.has(state)) return null;
+    this.messages.delete(id);
+    this.dropped.add(id);
+    return state;
+  }
+
+  told(e, rows) {
+    const message = this.messages.get(e.id);
+    if (e.type === "queued" && message?.state === "sending") message.state = "queued";
+    else if (e.type === "sent" && message) Object.assign(message, { state: "sent", order: ++this.order });
+    else if (e.type === "unsent" && message) Object.assign(message, { state: "failed", reason: isText(e.reason) ? e.reason : "" });
+  }
+
+  // The messages the mod holds, as its hello names them: a queued one it no longer holds has failed, unless a report after the hello says otherwise.
+  held(queued, rows) {
+    const held = new Map(this.named(queued).map((m) => [m.id, m]));
+    for (const message of this.messages.values()) {
+      if (message.state === "queued" && !held.has(message.id)) Object.assign(message, { state: "failed", reason: NOT_HELD });
+    }
+    for (const { id, text } of held.values()) {
+      const message = this.messages.get(id);
+      if (message) {
+        message.state = "queued";
+        delete message.reason;
+      } else this.messages.set(id, { id, text, state: "queued", order: ++this.order, known: userIds(rows) });
+    }
+  }
+
+  named(messages) {
+    return messages.filter((m) => isText(m?.id) && isText(m.text) && !this.dropped.has(m.id));
+  }
+
+  returned(messages) {
+    for (const { id, text } of this.named(messages)) this.messages.set(id, { id, text, state: "returned", order: ++this.order, known: new Set() });
+  }
+
+  stopping() {
+    this.unstopped = null;
+  }
+
+  take(e, rows) {
+    if (e?.type === "hello" || e?.type === "state") return this.sessionState(e, rows);
+    if (MESSAGE_EVENTS.has(e?.type) && isText(e.id)) return this.told(e, rows);
+    if (LEFT.has(e?.type) && isText(e.id)) return this.left(e);
+    if (e?.type === "unstopped") return this.notStopped(e);
+    if (e?.type === "turn" && isText(e.turn)) this.runningTurn = e.turn;
+    if (e?.type === "end") this.turnEnded(e);
+    if (isText(e?.turn) && isTime(e.at)) this.turnEvent(e, rows);
+  }
+
+  sessionState(e, rows) {
+    const hello = e.type === "hello";
+    if (hello) Object.assign(this, { connected: true, runningTurn: isText(e.turn) ? e.turn : null });
+    if (STATES.has(e.state)) this.status = e.state;
+    if (this.status === "idle") this.unstopped = null;
+    if (!hello) return;
+    this.held(Array.isArray(e.queued) ? e.queued : [], rows);
+    if (Array.isArray(e.returned)) this.returned(e.returned);
+  }
+
+  notStopped(e) {
+    if (this.status !== "idle") this.unstopped = isText(e.reason) ? e.reason : "";
+  }
+
+  turnEnded(e) {
+    if (e.turn === this.runningTurn) this.runningTurn = null;
+    this.unstopped = null;
+    for (const message of this.messages.values()) {
+      if (message.state !== "sent") continue;
+      this.delivered.add(message.id);
+      this.messages.delete(message.id);
+    }
+  }
+
+  turnEvent(e, rows) {
     if (this.skipping && e.type !== "turn") return;
     this.skipping = false;
     this.lastAt = Math.max(this.lastAt, e.at);
@@ -406,6 +581,14 @@ class Live {
   }
 
   settle(rows) {
+    for (const message of this.messages.values()) {
+      if (message.state !== "sending" && message.state !== "sent") continue;
+      const saved = rows.find((r) => r.kind === "user" && !message.known.has(r.id) && !this.claimed.has(r.id) && r.text.trim() === message.text.trim());
+      if (!saved) continue;
+      this.claimed.add(saved.id);
+      this.delivered.add(message.id);
+      this.messages.delete(message.id);
+    }
     if (!this.turn) return;
     const claimed = new Set(this.turn.blocks.map((b) => b.saved).filter(Boolean));
     const fresh = rows.filter((r) => r.kind === "answer" && !this.turn.known.has(r.id));
@@ -428,12 +611,17 @@ class Live {
   }
 
   state() {
-    const rows = (this.turn?.blocks ?? []).flatMap((b) => {
-      if (b.kind === "answer") return b.saved ? [] : [{ id: b.id, kind: "answer", text: b.text }];
+    const blocks = (this.turn?.blocks ?? []).flatMap((b) => {
+      if (b.kind === "answer") return b.saved ? [] : [{ order: b.order, row: { id: b.id, kind: "answer", text: b.text } }];
       if (b.kept) return [];
-      return [{ id: b.id, kind: "thinking", text: b.text, ...(b.end === undefined ? {} : { ms: b.end - b.at }) }];
+      return [{ order: b.order, row: { id: b.id, kind: "thinking", text: b.text, ...(b.end === undefined ? {} : { ms: b.end - b.at }) } }];
     });
-    return { connected: this.connected, state: this.status, rows };
+    const all = [...this.messages.values()];
+    const sent = all.filter((m) => m.state === "sending" || m.state === "sent").map((m) => ({ order: m.order, row: { id: m.id, kind: "user", text: m.text } }));
+    const rows = [...blocks, ...sent].sort((a, b) => a.order - b.order).map((r) => r.row);
+    const messages = all.filter((m) => SHOWN_MESSAGES.has(m.state))
+      .map(({ id, text, state, reason }) => (state === "failed" ? { id, text, state, reason } : { id, text, state }));
+    return { connected: this.connected, state: this.status, answering: this.runningTurn !== null, rows, ...(messages.length ? { messages } : {}), ...(this.unstopped === null ? {} : { unstopped: this.unstopped }) };
   }
 }
 
@@ -461,6 +649,25 @@ function reportOf(body) {
   return report;
 }
 
+const MESSAGE_ID = /^[\w-]{1,64}$/;
+const refused = (status, message) => Object.assign(new Error(message), { status });
+
+function askedOf(body) {
+  let asked;
+  try {
+    asked = JSON.parse(body);
+  } catch {
+    asked = null;
+  }
+  if (typeof asked?.id !== "string" || !MESSAGE_ID.test(asked.id)) throw refused(400, "no message id");
+  return asked;
+}
+
+// JSON leaves U+2028 and U+2029 bare, which the mod's line pattern does not match.
+const LINE_SEPARATORS = /[\u2028\u2029]/g;
+const SEPARATOR_ESCAPES = { "\u2028": String.raw`\u2028`, "\u2029": String.raw`\u2029` };
+const tell = (command, what) => process.stdout.write(`campfire-helper: ${command} ${JSON.stringify(what).replace(LINE_SEPARATORS, (c) => SEPARATOR_ESCAPES[c])}\n`);
+
 function serve(transcript, token) {
   const saved = savedRows(transcript);
   const live = new Live();
@@ -474,7 +681,7 @@ function serve(transcript, token) {
     live.settle(rows);
     if (seen !== served.seen || live.changes !== served.changes) served = { seen, changes: live.changes, version: served.version + 1 };
     const { version } = served;
-    return asked === version ? { version, live: live.state() } : { version, rows: live.rows(rows), live: live.state() };
+    return asked === version ? { version, capabilities: CAPABILITIES, live: live.state() } : { version, capabilities: CAPABILITIES, rows: live.rows(rows), live: live.state() };
   };
   const report = async (body) => {
     const { seq, events } = reportOf(body);
@@ -483,7 +690,7 @@ function serve(transcript, token) {
       await events.reduce(
         (before, e) =>
           before.then(async () => {
-            const needsRows = e?.type === "turn" || e?.type === "text" || e?.type === "thinking";
+            const needsRows = e?.type === "turn" || e?.type === "text" || e?.type === "thinking" || (e?.type === "hello" && Array.isArray(e.queued));
             live.take(e, needsRows ? (await saved()).rows : []);
           }),
         Promise.resolve(),
@@ -492,6 +699,35 @@ function serve(transcript, token) {
       live.broken();
       throw e;
     }
+  };
+
+  const send = async (body) => {
+    const { id, text, lane } = askedOf(body);
+    if (typeof text !== "string" || !text.trim()) throw refused(400, "no text in the message");
+    if (!LANES.has(lane)) throw refused(400, "no lane");
+    if (live.leaving.has(id)) throw refused(409, TAKING_OUT);
+    if (!live.send(id, text, lane, (await saved()).rows)) throw refused(409, SENT_ALREADY);
+    tell("send", { id, text, lane });
+  };
+  const takeOut = (verb) => async (body) => {
+    const { id } = askedOf(body);
+    const state = live.messages.get(id)?.state;
+    if (state === "sending" || state === "sent" || live.delivered.has(id)) return { went: true };
+    if (state !== "queued") {
+      if (live.takeOut(id) === null) throw refused(409, NOT_THERE);
+      return {};
+    }
+    const entry = live.leave(id, verb);
+    if (!entry) throw refused(409, TAKING_OUT);
+    tell(verb, { id });
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        entry.late = true;
+        reject(refused(504, NO_ANSWER));
+      }, HOLD_MS);
+    });
+    return { later: Promise.race([entry.done, late]).finally(() => clearTimeout(timer)) };
   };
 
   return createServer((req, res) => {
@@ -516,8 +752,21 @@ function serve(transcript, token) {
       const version = /^\d+$/.test(url.searchParams.get("version") ?? "") ? Number(url.searchParams.get("version")) : null;
       return void inTurn(() => conversation(version).then((body) => answer(200, body), failed));
     }
-    if (asked("/live", "POST")) {
-      return void readBody(req).then((body) => inTurn(() => report(body).then(() => answer(200, {}), failed)), failed);
+    // A take-out's answer waits outside the turn for the report that settles it.
+    const posted = (work) =>
+      void readBody(req)
+        .then((body) => inTurn(() => work(body)))
+        .then((done) => done?.later ?? done ?? {})
+        .then((body) => answer(200, body), failed);
+    if (asked("/live", "POST")) return posted(report);
+    if (asked("/send", "POST")) return posted(send);
+    if (asked("/take-back", "POST")) return posted(takeOut("take-back"));
+    if (asked("/discard", "POST")) return posted(takeOut("discard"));
+    if (asked("/stop", "POST")) {
+      return posted(async () => {
+        live.stopping();
+        tell("stop", {});
+      });
     }
     answer(404, { error: "not found" });
   });

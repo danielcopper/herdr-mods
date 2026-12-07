@@ -14,11 +14,13 @@ import {
   templateVars, withExceptions,
 } from "../../actions/start.js";
 import {
-  LOADING, agentsUnreadable, backdrop, button, cycleField, fieldBox, fieldFrame, fieldLabel, gitMissingNote, installedAgents, machineName, missingNote, onMachine, remotesNote,
+  LOADING, agentsUnreadable, backdrop, cycleField, fieldBox, fieldFrame, fieldLabel, gitMissingNote, installedAgents, machineName, missingNote, onMachine, remotesNote,
   reposUnreadable, sameKeyNote, store, unreadableNote, wireTextField,
 } from "../helpers.js";
+import { button } from "../../../../lib/button.js";
 import { LIST_HINT, choiceBox, choiceHint, choiceKey, escapeList, listKey, listKeyboard, listShield } from "../choices.js";
 import { NOTE_TONES, toneColor } from "../tones.js";
+import { REBOUND, enterFallback } from "../../../../lib/enter.js";
 
 // How long watchSession waits before each check for a session it opened, in
 // ms (1, 3 and 6 s after the start).
@@ -481,39 +483,16 @@ function chooseSpace(m, row) {
   m.error = null;
 }
 
-// A plain Enter gets to the message's submit only where the board's binding
-// (MESSAGE_KEYS) is missing (dropped by a load of keys.json, or never
-// bound), after herdr put a line break in place of each selection and told
-// "change".
 function wireMessage(b, m, input) {
-  let before = input.value();
-  let now = before;
-  input.on("change", () => {
-    before = now;
-    now = input.value();
+  const fallback = enterFallback(input, {
+    rebind: (cx) => b.bindKeys(cx),
+    enter: (cx) => startModal.start(b, cx),
+    rebound: (cx) => {
+      m.error = REBOUND;
+      cx.notify();
+    },
   });
-  wireTextField(b, m, input, "message", (e, cx) => {
-    if (e?.shift || e?.secondary) return;
-    now = before;
-    b.bindKeys(cx);
-    const single = takeBackEnter(input, before);
-    if (!single) {
-      m.error = "Tasten neu gebunden – bitte Enter noch einmal";
-      return cx.notify();
-    }
-    startModal.start(b, cx);
-  });
-}
-
-// herdr's Enter leaves the active cursor after its own line break.
-function takeBackEnter(input, before) {
-  const text = input.value();
-  const at = input.selected_range().start - 1;
-  const end = before.length - (text.length - at - 1);
-  const single = end >= at && text === `${before.slice(0, at)}\n${before.slice(end)}`;
-  input.set_value(before);
-  input.set_selected_range(single ? { start: at, end } : { start: before.length, end: before.length });
-  return single;
+  wireTextField(b, m, input, "message", (e, cx) => fallback.submit(e, cx));
 }
 
 const tabsNamed = (name) => new Set(spaces().flatMap((s) => s.tabs.filter((t) => t.name === name).map((t) => t.id)));

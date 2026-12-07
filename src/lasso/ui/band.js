@@ -5,7 +5,8 @@
 
 import { div } from "gpui-kit";
 import { v_flex, ScrollHandle } from "gpui-base";
-import { clampOffset, revealOffset, spanStarts } from "../scroll.js";
+import { clampOffset, revealOffset } from "../scroll.js";
+import { reveal, scrolledOffset, spanStarts } from "../../../lib/spans.js";
 
 // The list's height until herdr laid it out (scrollOf).
 export const VIEWPORT_GUESS = 1000;
@@ -20,15 +21,7 @@ export function scrollOf(handle) {
   return { offset: handle.offset().y, viewport: height || VIEWPORT_GUESS, width };
 }
 
-// herdr runs a key's scroll_to_item at its next frame: until the handle
-// has moved, the band stands where that scroll goes.
-function followed(s, at) {
-  if (s.revealed?.from === at.offset) return s.revealed.to;
-  s.revealed = null;
-  return at.offset;
-}
-
-const bandOffset = (s, at, content) => clampOffset(followed(s, at), content, at.viewport);
+const bandOffset = (s, at, content) => clampOffset(scrolledOffset(s, at.offset), content, at.viewport);
 
 export function placeBand(s, content, at) {
   const offset = bandOffset(s, at, content);
@@ -45,13 +38,12 @@ export function leftBand(s, at) {
 
 // As herdr's scroll_to_item(0) on a list scrolled to `at`.
 export function revealTop(s, at) {
-  s.revealed = { from: at.offset, to: 0 };
+  reveal(s, at.offset, 0);
 }
 
 // As herdr's scroll_to_item: the smallest scroll that shows the card.
 export function revealCard(s, at, content, top, height) {
-  const to = revealOffset({ offset: at.offset, viewport: at.viewport, content }, top, height);
-  s.revealed = to === at.offset ? null : { from: at.offset, to };
+  reveal(s, at.offset, revealOffset({ offset: at.offset, viewport: at.viewport, content }, top, height));
 }
 
 // A list of lines drawn in its band (a table's, an Issues tab's): its state

@@ -10,7 +10,8 @@ import { itemLabel } from "../../shared.js";
 import { createTypes } from "../../kinds/backlog.js";
 import { CREATE_KEY, createItem } from "../../actions/create.js";
 import { SAVED_WRITE, restartRead } from "../../actions/write.js";
-import { backdrop, button, cycleField, fieldFrame, fieldLabel, wireTextField } from "../helpers.js";
+import { backdrop, cycleField, fieldFrame, fieldLabel, wireTextField } from "../helpers.js";
+import { button } from "../../../../lib/button.js";
 import { LIST_HINT, choiceBox, choiceHint, choiceKey, escapeList, listKey, listKeyboard, listShield } from "../choices.js";
 import { NOTE_TONES, toneColor } from "../tones.js";
 

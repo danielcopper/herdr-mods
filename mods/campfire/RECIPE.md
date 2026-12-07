@@ -5,7 +5,8 @@ as bubbles, the answers' text formatted as Markdown, lists and tables included. 
 in place, and the session in the terminal runs on untouched.
 
 campfire shows the conversation as it is written: an answer's text and the thinking before it piece by piece, and a
-small fire while the session works; tool steps, images and a text field come later.
+small fire while the session works. A text field below it sends your messages into the running answer or holds them
+until the session is idle, sends now, and stops the answer. Tool steps and images come later.
 
 campfire is in beta: what it shows and how it behaves may still change between releases.
 
@@ -33,6 +34,15 @@ campfire is in beta: what it shows and how it behaves may still change between r
   stays at its end while it grows; scrolled up, it stays where it is until scrolled back to its end.
 - Without campfire-claude's reports (an older campfire-claude, or none reached the helper process), a strip at the
   bottom says that live updates are missing; the chat then shows the saved conversation as it changes.
+- Below the conversation the text field, "Nachricht an Claude Code" while it is empty, with "Senden" beside it, or
+  "Stop" while an answer runs, also while the session waits on you (a permission prompt, a question), and while herdr
+  reports the terminal working or waiting on you with no answer running (a question from a Code Mode script that
+  outlived its turn). It grows with its text up to 8 lines, then scrolls. A message sent shows as your bubble at once.
+  One queued stands above the field as "Wartet" with its first line until the session takes it, then as your bubble; one
+  that could not be sent stands there as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins
+  Feld" (its text back into the field, before what the field holds) and "Verwerfen". Without campfire-claude's reports
+  the field sends nothing and says so above it. The chat offers only what the helper process names in its capabilities:
+  a helper that names none gets no field and no "Stop".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why: no terminal, no helper process of campfire-claude for the
@@ -121,14 +131,63 @@ shows; a chat the swap opens shows the chat.
   the chat shows its terminal once the helper process has been gone 10 seconds. Where herdr cannot close the chat, the
   label stays, and the chat that comes back with herdr serves the terminal's next session. A chat whose terminal's pane
   is gone (its program ended, or it was killed) closes itself, so no hidden pane stays behind.
+- In the text field, Enter sends the text as it is to the steer lane and empties the field: into the running answer,
+  after the tool calls under way, or as a turn of its own while the session is idle. Ctrl+X, then Enter, or Alt+Enter
+  (pi's key) sends it to the queue lane: campfire-claude holds it until the session is idle. After Ctrl+X (where the
+  helper names the queue lane) a line above the field says that Enter now queues and Esc cancels, until Enter, Esc or
+  another key, which then does what it does; there is no time limit. Ctrl+X with text selected cuts it, as the field's
+  own Ctrl+X does; with several cursors it cuts the selection of the last one only. Ctrl+Enter sends now, as Claude
+  Code's `chat:sendNow`: the queued messages leave campfire-claude's queue, the running answer stops, and their texts
+  and the field's go to the session as one message once it has stopped (offered only where the helper names `stop`,
+  `send` and the queue lane; Claude Code's move of backgroundable work to the background has no counterpart).
+  Shift+Enter adds a line. The up arrow in an empty field brings back your last message, again the one before, and the
+  down arrow the later ones and the empty field; slash commands and shell commands (`!`) are left out, and once the text
+  brought back is changed the arrows move the cursor again. Esc gives the keyboard to the conversation (after Ctrl+X it
+  only cancels that), where the up and down arrows, Page Up and Down, Home and End scroll it; scrolled up, it stays
+  where it is as text arrives. When the chat's pane gets the keyboard (the swap, a click on its tab, its opening once
+  the conversation is there, or herdr's `pane.go`, with `"focusable": true` in `mod.json`), the field takes it; while
+  the pane keeps it, the field does not take it back from the conversation.
+- The chat speaks to the helper process in the verbs of one protocol for every agent
+  (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`), the token in `x-campfire-token`: `POST /send` with an
+  id the chat makes, the text and the lane (`steer` or `queue`), `POST /stop`, and `POST /take-back` and `POST /discard`
+  with a held message's id; the helper names the verbs and lanes it carries out as `capabilities` in each conversation
+  answer. The helper hands each to campfire-claude as a line on its standard output. campfire-claude submits a message
+  with `$.prompt.submit({ text, asUser: true })` once: to the steer lane with `wait: false` while the session works,
+  else as a turn of its own; to the queue lane at once while the session is idle and no message it submitted waits to
+  start, else it holds the message, reports it queued, and submits it once the session is idle, one turn each. "Jetzt
+  senden" sends a queued message to the steer lane, which takes it out of the queue; "Zurück ins Feld" and "Verwerfen"
+  take it out too, once campfire-claude reports it took the message out of its queue; one the session took meanwhile is
+  neither put back nor sent twice: the chat says it went and shows it as sent, and Ctrl+Enter leaves it out. Where
+  campfire-claude does not report within 5 seconds, the message stays, with the reason, and a take-back or discard it
+  reports later, also one whose report failed first, still brings the text back into the field; "Jetzt senden" is
+  refused while a take-out is under way. After a stop the held messages go to the session next. A message the session
+  refuses comes back with its reason, and so does a queued one campfire-claude no longer holds. When the terminal's
+  conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to neither
+  conversation: the new helper process serves them as returned, and the chat puts them back into the field and takes
+  them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message the
+  old one had not taken or could not send goes back into the field too, not to the new one. "Stop" presses Escape in the
+  terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also while the session waits
+  on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog it
+  raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
+  lists no agent for it, while the helper process says an answer runs), never idle or done, and once per press: the next
+  only a second after the last, whatever herdr reports meanwhile. Where herdr does not report the terminal idle within 3
+  seconds, a line above the field says the answer did not stop. Where `hc` fails, where the terminal is on another
+  machine, and where herdr reports it idle or done while the helper process still says an answer runs, campfire-claude
+  ends the conversation's running turn with `$.turn.abort` instead, never a sub-agent's; a stop that stops nothing shows
+  its reason above the field until the session is idle. Ctrl+Enter stops the same way; it sends its message once herdr
+  no longer reports the terminal working or waiting (where herdr lists no agent for it: once the helper process no
+  longer says an answer runs), or once campfire-claude has answered the `$.turn.abort`, or after the 3 seconds with the
+  line, or at once for a press within a second of the last; campfire-claude holds it until the session is idle anyway. A
+  message the person types in the terminal while an answer runs shows as their bubble too. A message from the field
+  expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's prompt.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
   holds, so the helper sends the saved rows only once they change. A label that is no helper's
   (`http://127.0.0.1:<port>#<token>`), or a terminal of another machine, counts as no helper process.
 - The helper process comes from the Claude Code mod `campfire-claude` (`plugins/campfire-claude/` in this repository),
-  which starts it with each interactive Claude Code session in a herdr terminal, again for the new conversation after
-  `/clear`, `/resume`, a branch or a restart inside the process, and ends it with the session; where it cannot start
+  which starts it with each interactive Claude Code session in a herdr terminal, again after `/clear`, `/resume`, a
+  branch (each a new conversation) or a restart inside the process, and ends it with the session; where it cannot start
   one, or one ends with an error, the session's terminal shows a line saying why. campfire-claude reports the text and
   thinking of each turn, and the session's state, to the helper process as they come; where its reports stop reaching
   the helper process, the session's terminal shows one line saying so, and campfire-claude sends the session's state
@@ -137,19 +196,21 @@ shows; a chat the swap opens shows the chat.
 ## Built from
 
 - `mods/campfire/`: `main.js` (built from the repository's `src/campfire/` by its `build.mjs`), `mod.json`
-  (`{ "place": "none", "title": "Chat", "overlay": { "kind": "popup", "width": 1, "height": 1, "frame": "none" } }`) and
-  `fire.gif`.
+  (`{ "place": "none", "title": "Chat", "focusable": true, "overlay": { "kind": "popup", "width": 1, "height": 1, "frame": "none" } }`)
+  and `fire.gif`.
 - The default export is a `View` drawn with gpui-kit and gpui-base elements: a `v_virtual_list` whose row heights are
-  measured off screen, `TextView.markdown` for the answers, `image` for the fire; the overlay copy draws an empty `div`.
-  `herdr` functions: `terminals`, `panes`, `spaces`, `focused` (the overlay copy, and a chat after it hid a pane),
-  `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile` (the settings file), `exec` and `hc`
-  (below), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay` and `checking` (no layout writes
-  while `herdr-app check` loads it).
+  measured off screen, `TextView.markdown` for the answers, `image` for the fire, `Textarea` for the text field with its
+  keys bound by `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`,
+  `focused` (the overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `agents`
+  (whether its terminal works, for "Stop"), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
+  (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and `hc` (below,
+  and `hc keys <terminal> esc` for "Stop"), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`,
+  `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
   `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
 - campfire-claude runs `hc get`, `hc label`, `herdr-app ls` and `herdr-app do` (`pane.split`, `pane.close`) with
-  `$.process.run`.
+  `$.process.run`, and sends the chat's messages and stop with `$.prompt.submit` and `$.turn.abort`.
 
 ## Watch out
 
@@ -175,6 +236,33 @@ shows; a chat the swap opens shows the chat.
   missing. Covering the tab's work area through a layout stack instead is issue #97.
 - `focused()` in the copy `mod.open` opens is taken to name the pane focused before it opened (not yet seen on a
   device).
+- The field's Enter, Ctrl+X, Alt+Enter, Ctrl+Enter, Esc and arrow keys are the chat's bindings; a load of herdr's
+  `keys.json` drops them. herdr's own Enter then puts a line break in the field first: the chat takes it back, binds its
+  keys again and sends; where it cannot tell the line break from the rest of the text, it asks for Enter once more. A
+  line above the field says when herdr bound fewer than all of the field's keys, until it binds them all. herdr's
+  textarea reports Ctrl+Enter apart from Enter (`secondary`); with the bindings dropped, Ctrl+X cuts and the Enter after
+  it steers.
+- The chat binds Ctrl+X alone, not the two-key Ctrl+X Enter: the textarea's own Ctrl+X cut no longer runs, so the chat
+  cuts a selection itself (`selected_range`, `cx.write_to_clipboard`, `set_selected_range` and `replace` of herdr's
+  textarea; `replace` alone would empty every cursor's selection, `selected_range` names only the last one's). A key the
+  field's own bindings take (Backspace, the arrow keys) reaches no handler of the chat as it goes down, so it ends a
+  Ctrl+X when it is let go. herdr's own keys (`keys.json`) bind no Ctrl+X and no Alt+Enter by default.
+- An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the
+  messages, not through its lines; a change to it gives them back to the cursor.
+- herdr's list scrolls to an item, not by pixels: each arrow key brings the next item's top to the top of the list.
+- herdr tells a mod pane nothing when `pane.focus` or a click on its tab gives it the keyboard; only `pane.go` and a
+  popup closing over it send `focus`. The chat reads `focused()` as it draws, which herdr draws again when the focus
+  changes, and focuses the field on the next tick, as drawing may not move the keyboard. herdr draws no hidden half of a
+  pair and no pane of a tab not shown, so the chat notices it lost the keyboard at its next watch, once a second: a chat
+  that comes back within that second leaves the keyboard where herdr put it.
+- `$.turn.abort` cancels the turn but leaves a Code Mode script that runs on beyond it (its call returns a receipt
+  early, `keptByTurnAbort` in Claude Code 2.1.337's mod types), and the question or permission prompt that script raises
+  later; Escape ends both, hence "Stop" as a key. `run("terminal.send_key")` needs a view of the terminal, which the
+  hidden half of a pair lacks; `hc interrupt` also presses Escape at an idle prompt and calls that stopped.
+- At an idle prompt one Escape does nothing visible, but a second within about half a second opens Rewind or clears the
+  typed prompt: hence no Escape while herdr reports the terminal idle or done, and never two in a row from the chat. A
+  turn that ends on its own between the check and the key leaves that half second open.
+- The field has no slash menu; what a slash command sent from it does is not checked yet.
 
 ## Done when
 
@@ -182,11 +270,17 @@ shows; a chat the swap opens shows the chat.
   conversation as bubbles and Markdown, opened at its newest row.
 - An answer's text streams smoothly into the chat from a real session, with the fire below it while the session works.
 - Chat and terminal swap in place in a running herdr, the neighbouring pane keeps its width, and the keyboard is in the
-  shown pane: from another herdr terminal run
+  shown pane, in the chat's text field where the chat shows: from another herdr terminal run
   `herdr-app do pane.focus '{"terminal":"t7"}'; herdr-app do mod.open '{"name":"campfire"}'`, with the session's
   terminal for `t7` (`echo $HC_TERMINAL_ID` in it, or `herdr-app ls`), once with the chat shown and once with the
   terminal shown; the first command gives that terminal the keyboard, hidden or not, and the copy `mod.open` opens swaps
   the pair of the focused pane.
 - A real Claude Code session is unharmed after its terminal was hidden and shown again: an answer that runs on while
   hidden is whole in the terminal afterwards.
+- A message with several lines, quotes and special characters, sent from the text field, arrives unchanged in a real
+  session; one sent with Enter while the session works reaches the running answer; one sent with Ctrl+X, then Enter, or
+  Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer;
+  "Stop" ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter stops the
+  answer and sends the queued messages and the field's text as one.
+- herdr's leader key and pane switching work while the text field has the keyboard.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

@@ -1,4 +1,4 @@
-import type { EngineInterface, ProcessSpawnResult, Register, Timer, TurnStepChunk } from 'claude-code'
+import type { EngineInterface, ProcessSpawnResult, PromptSubmitArgs, Register, Timer, TurnStepChunk } from 'claude-code'
 
 const helpers = new Set<() => void>()
 let servedTerminal: string | null = null
@@ -7,24 +7,43 @@ let servedTranscript: string | null = null
 // What the session does, reported to the helper process that serves it, in
 // order, one report at a time, each numbered: what comes while one is under
 // way goes in the next, a block's consecutive pieces joined. After a report
-// that failed, the next starts with the session's state anew.
-type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string }
+// that failed, the next starts with the session's state anew, the messages
+// the mod holds, and what the failed one said of the chat's messages.
+type ChatMessage = { id: string; text: string }
+type Lane = 'steer' | 'queue'
+type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[]; returned?: ChatMessage[] }
+const MESSAGE_EVENTS = new Set(['queued', 'sent', 'unsent', 'taken-out', 'went'])
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
+const COMMAND = /^campfire-helper: (send|stop|take-back|discard) (\{.*\})$/
+const LANES = new Set(['steer', 'queue'])
 const TOKEN_HEADER = 'x-campfire-token'
 const RETRY_MS = 5000
+const NO_TURN = 'campfire-claude kennt die laufende Antwort nicht'
 const CHAT_MOD = 'campfire'
 const CHAT_LABEL = 'campfire.chat'
 // `other` ends a restart inside the process (as on /tui), and a SIGINT, SIGTERM or SIGHUP: the chat then follows a terminal pane that goes, else shows its terminal once the helper process is gone.
 const KEEPS_CHAT = new Set(['clear', 'resume', 'other'])
+const CHANGES_CONVERSATION = new Set(['clear', 'resume'])
 let reportTo: Helper | null = null
 let pending: Report[] = []
 let sending = false
 let sent = 0
 let failing = false
 let resync = false
+let unreported: Report[] = []
 let retry: Timer | null = null
 let lastAt = 0
+// The chat's messages wait here, not in the session's own queue, so that one can still go into the running answer.
+let queued: ChatMessage[] = []
+// Taken out of the queue when the terminal's conversation changed, until a helper process has heard of them.
+let returned: ChatMessage[] = []
+const taken = new Set<string>()
+let conversation: string | null = null
+let submitting = false
+let status = 'idle'
+let states = 0
+let mainTurn: string | null = null
 
 const sameBlock = (a: Report | undefined, b: Report): boolean =>
   a?.type === b.type && a.turn === b.turn && a.step === b.step && a.index === b.index
@@ -47,11 +66,21 @@ function send($: EngineInterface, again = false): void {
     .then(() => send($))
 }
 
+const listed = (messages: ChatMessage[]): ChatMessage[] => messages.map(({ id, text }) => ({ id, text }))
+const helloOf = (state: string): Report => ({
+  type: 'hello',
+  state,
+  ...(mainTurn ? { turn: mainTurn } : {}),
+  ...(queued.length ? { queued: listed(queued) } : {}),
+  ...(returned.length ? { returned: listed(returned) } : {}),
+})
+
 async function deliver($: EngineInterface, to: Helper): Promise<void> {
-  const hello: Report[] = resync ? [{ type: 'hello', state: await stateOf($) }] : []
+  const hello: Report[] = resync ? [helloOf(await stateOf($)), ...unreported] : []
   if (to !== reportTo) return
   const events = [...hello, ...pending]
   pending = []
+  if (resync) unreported = []
   resync = false
   let failure: string | null = null
   try {
@@ -60,7 +89,15 @@ async function deliver($: EngineInterface, to: Helper): Promise<void> {
   } catch (e) {
     failure = messageOf(e)
   }
-  if (to === reportTo) reported($, failure)
+  if (to !== reportTo) return
+  if (failure !== null) unreported = events.filter((e) => MESSAGE_EVENTS.has(e.type))
+  else heard(events)
+  reported($, failure)
+}
+
+function heard(events: Report[]): void {
+  const told = new Set(events.flatMap((e) => e.returned ?? []).map((m) => m.id))
+  if (told.size) returned = returned.filter((m) => !told.has(m.id))
 }
 
 function reported($: EngineInterface, failure: string | null): void {
@@ -111,7 +148,95 @@ async function connect($: EngineInterface, helper: Helper): Promise<void> {
   sent = 0
   failing = false
   resync = false
-  report($, { type: 'hello', state: await stateOf($) })
+  unreported = []
+  status = await stateOf($)
+  report($, helloOf(status))
+}
+
+function commanded($: EngineInterface, verb: string, json: string): void {
+  let asked: { id?: unknown; text?: unknown; lane?: unknown }
+  try {
+    asked = JSON.parse(json) as typeof asked
+  } catch {
+    $.ui.log(`campfire-claude: the helper process asked for ${verb} with no JSON: ${json}`, { to: 'debug' })
+    return
+  }
+  if (verb === 'stop') return void stop($)
+  if (typeof asked.id !== 'string') return
+  if (verb === 'take-back' || verb === 'discard') leave($, asked.id)
+  else if (typeof asked.text === 'string' && LANES.has(asked.lane as string)) take($, { id: asked.id, text: asked.text }, asked.lane as Lane)
+}
+
+const idle = (): boolean => status === 'idle' && !submitting
+
+// A message goes to the session once; a queued one sent to the steer lane leaves the queue, and a failed one may come again.
+function take($: EngineInterface, message: ChatMessage, lane: Lane): void {
+  const held = lane === 'steer' ? takeOut(message.id) : null
+  if (!held && taken.has(message.id)) return
+  taken.add(message.id)
+  if (lane === 'steer') return void submit($, held ?? message, idle())
+  if (idle() && !queued.length) return void submit($, message, true)
+  queued.push(message)
+  report($, { type: 'queued', id: message.id })
+}
+
+function takeOut(id: string): ChatMessage | null {
+  const at = queued.findIndex((m) => m.id === id)
+  return at < 0 ? null : queued.splice(at, 1)[0]!
+}
+
+// A message the mod holds nowhere goes to no session either; one it has taken went.
+function leave($: EngineInterface, id: string): void {
+  const out = takeOut(id) !== null || !taken.has(id)
+  report($, { type: out ? 'taken-out' : 'went', id })
+}
+
+function returnQueued(): void {
+  returned = [...returned, ...queued]
+  queued = []
+}
+
+function drain($: EngineInterface): void {
+  if (idle() && queued.length) void submit($, queued.shift()!, true)
+}
+
+export const submitArgs = (message: ChatMessage, wait: boolean): PromptSubmitArgs => ({ text: message.text, asUser: true, ...(wait ? {} : { wait: false }) })
+
+async function submit($: EngineInterface, message: ChatMessage, wait: boolean): Promise<void> {
+  if (wait) submitting = true
+  const seen = states
+  let refused: string | null = null
+  try {
+    const entered = await $.prompt.submit(submitArgs(message, wait))
+    if (entered.drop !== undefined) refused = entered.drop
+    // A message may start no turn (a command of the session's own), so no session.state need follow it.
+    else if (wait && states === seen) {
+      const after = await stateOf($)
+      if (states === seen) status = after
+    }
+  } catch (e) {
+    refused = messageOf(e)
+  } finally {
+    if (wait) submitting = false
+  }
+  if (refused === null) {
+    report($, { type: 'sent', id: message.id })
+  } else {
+    taken.delete(message.id)
+    $.ui.log(`campfire-claude: a message from the chat did not reach the session: ${refused}`, { to: 'debug' })
+    report($, { type: 'unsent', id: message.id, reason: refused })
+  }
+  drain($)
+}
+
+async function stop($: EngineInterface): Promise<void> {
+  if (!mainTurn) return report($, { type: 'unstopped', reason: NO_TURN })
+  try {
+    await $.turn.abort({ turnId: mainTurn })
+  } catch (e) {
+    $.ui.log(`campfire-claude: the answer did not stop: ${messageOf(e)}`, { to: 'debug' })
+    report($, { type: 'unstopped', reason: messageOf(e) })
+  }
 }
 
 function reportChunk($: EngineInterface, turn: string, step: number, chunk: TurnStepChunk, at: number): void {
@@ -214,6 +339,8 @@ async function closeChat($: EngineInterface, terminal: string): Promise<void> {
 
 function serve($: EngineInterface, terminal: string, transcript: string): void {
   if (transcript === servedTranscript) return
+  if (conversation !== null && transcript !== conversation) returnQueued()
+  conversation = transcript
   stopHelpers()
   servedTranscript = transcript
   void runHelper($, terminal, transcript)
@@ -246,7 +373,7 @@ async function hookEnvOf($: EngineInterface): Promise<Record<string, string> | n
 type Child = ReturnType<EngineInterface['process']['spawn']>
 type Output = { ended: ProcessSpawnResult; stderr: string }
 
-async function follow($: EngineInterface, child: Child, serving: (helper: Helper) => void): Promise<Output> {
+async function follow($: EngineInterface, child: Child, serving: (helper: Helper) => void, command: (verb: string, json: string) => void): Promise<Output> {
   let stderr = ''
   let stdout = ''
   const read = reading(child)
@@ -261,7 +388,9 @@ async function follow($: EngineInterface, child: Child, serving: (helper: Helper
     stdout = lines.pop() ?? ''
     for (const line of lines) {
       const served = SERVING.exec(line)
+      const asked = COMMAND.exec(line)
       if (served) serving({ url: served[1]!, token: served[2]! })
+      else if (asked) command(asked[1]!, asked[2]!)
       else $.ui.log(line, { to: 'debug' })
     }
   }
@@ -288,6 +417,9 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
     own = helper
     void connect($, helper)
   }
+  const command = (verb: string, json: string): void => {
+    if (!stopped) commanded($, verb, json)
+  }
   let output: Output
   try {
     const env = await hookEnvOf($)
@@ -296,7 +428,7 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
       argv: ['node', `${$.plugin.root}/helper/campfire-helper.mjs`, '--terminal', terminal, '--transcript', transcript],
       env,
     })
-    output = await follow($, child, serving)
+    output = await follow($, child, serving, command)
   } catch (e) {
     if (!stopped) $.ui.log(failedToStart('node ausführen', e))
     return
@@ -335,18 +467,24 @@ export const register: Register = (on) => {
   }).catch((_$, e, next) => next(e))
 
   on('session.end', async ($, e, next) => {
+    if (CHANGES_CONVERSATION.has(e.reason)) returnQueued()
     stopHelpers()
     if (servedTerminal && !KEEPS_CHAT.has(e.reason)) await closeChat($, servedTerminal)
     return next(e)
   })
 
-  on('session.state', ($, e, next) => {
+  on('session.state', async ($, e, next) => {
+    status = e.status
+    states++
     report($, { type: 'state', state: e.status })
-    return next(e)
+    const passed = await next(e)
+    drain($)
+    return passed
   })
 
   // A sub-agent's turns (agentId) are not the conversation's.
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) mainTurn = e.turnId
     if (e.agentId === undefined && reportTo) report($, { type: 'turn', turn: e.turnId, at: await now($) })
     return next(e)
   })
@@ -363,6 +501,7 @@ export const register: Register = (on) => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined && mainTurn === e.turnId) mainTurn = null
     if (e.agentId === undefined && reportTo) report($, { type: 'end', turn: e.turnId, at: await now($) })
     return next(e)
   })

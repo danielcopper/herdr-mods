@@ -12,6 +12,7 @@ import { stateColor } from "../kinds/states.js";
 import { repoHidePath } from "../config.js";
 import { toggledRepos } from "../kinds/list.js";
 import { unzoomed } from "../../../lib/zoom.js";
+import { button } from "../../../lib/button.js";
 
 // What lasts across reloads beside the settings file (settings.js): the
 // shown context ("context"), each context's tab ("tab:<context>"), each
@@ -118,26 +119,6 @@ export const loadingLine = (t, text = LOADING) => h_flex().gap(8).text_size(12).
 // "<shown>/<total>" where the filter or "nur meine" hides some, else the
 // total.
 export const shownOf = (shown, total) => (shown < total ? `${shown}/${total}` : String(total));
-
-// A button; `primary` is the solid one. A disabled one ignores clicks.
-export function button(t, id, label, primary, action, disabled = false) {
-  return div()
-    .id(id)
-    .px(12)
-    .py(7)
-    .rounded(6)
-    .text_size(12)
-    .cursor_pointer()
-    .opacity(disabled ? 0.5 : 1)
-    .bg(primary ? t.solid : t.raised)
-    .text_color(primary ? t.solid_foreground : t.foreground)
-    .when(primary, (el) => el.font_semibold())
-    .hover((s) => s.bg(primary ? t.accent : t.hover))
-    .on_click((_e, cx) => {
-      if (!disabled) action(cx);
-    })
-    .child(label);
-}
 
 // A backdrop over the whole board that swallows presses, with a panel on
 // it.

@@ -7,7 +7,8 @@
 // the label the helper names itself in (a sample of its value in `address`,
 // every value's shape in `addressShape`), the header its token goes in, the
 // path it serves, and what it serves the chat before the Claude Code mod has
-// reported (`conversation`); the chat's mod (`chatMod`) and props
+// reported (`conversation`), with the verbs and lanes campfire-claude
+// carries out (`capabilities`); the chat's mod (`chatMod`) and props
 // (`chatProps`) as the Claude Code mod opens it, and the terminal's label
 // that names the chat's pane (`chatLabel`).
 //
@@ -23,6 +24,20 @@
 // TEXTLESS_THINKING, LIVE_ANSWER's turn as Claude Code 2.1.337 reports it
 // without its setting showThinkingSummaries: each thinking's pieces carry the
 // text "", so its `reported` and `served` hold the thinking without text.
+//
+// SENT_MESSAGES, messages written in the chat's text field: `waiting`,
+// queued while LIVE_ANSWER's turn runs, which the Claude Code mod holds until
+// "Jetzt senden" steers it into the running answer; the answer stopped; and
+// `sent`, steered once the session is idle, so a turn of its own, several
+// lines with quotes and special characters.
+// Each step has the chat's request to the helper process (`asked`: its path
+// and body), the line the helper writes for it on stdout, what the mod then
+// submits to the session or aborts, and what it reports (for `takeBack`,
+// `waiting` taken back: `reported` where the mod takes it out of its queue,
+// `went` where the session had taken it); `session` is the
+// session file once each message is saved, in the shapes Claude Code 2.1.337
+// writes, and `served` what the helper serves the chat after each step,
+// and once the session file holds the message.
 
 const SESSION_ID = "0b6c1f2e-5a4d-4c3b-9e8f-7a6b5c4d3e2f";
 const base = (uuid: string, parentUuid: string | null) => ({
@@ -98,6 +113,8 @@ const TESTED = "\x1b[32m✔\x1b[39m parseDuration(\"2h\")\n\x1b[32m✔\x1b[39m p
 const WARNED = "(node:4242) Warning: `--experimental-vm-modules` is experimental";
 const TERMINAL = "t7";
 
+const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] };
+
 export const SAVED_CONVERSATION = {
   terminal: TERMINAL,
   label: "campfire",
@@ -108,6 +125,7 @@ export const SAVED_CONVERSATION = {
   addressShape: /^http:\/\/127\.0\.0\.1:\d{1,5}#[0-9a-f]{32}$/,
   tokenHeader: "x-campfire-token",
   path: "/conversation",
+  capabilities: CAPABILITIES,
   session: [
     { type: "permission-mode", permissionMode: "default", sessionId: SESSION_ID },
     typed("u1", null, ASK),
@@ -143,21 +161,22 @@ export const SAVED_CONVERSATION = {
   ],
   conversation: {
     version: 1,
+    capabilities: CAPABILITIES,
     rows: [
       { id: "u1", kind: "user", text: ASK },
       { id: "a2", kind: "answer", text: FOUND },
       { id: "a4", kind: "answer", text: FIXED },
-      { id: "c1", kind: "user", text: "/review src/time.js" },
+      { id: "c1", kind: "user", text: "/review src/time.js", command: true },
       { id: "u2", kind: "user", text: THANKS },
       { id: "a5", kind: "answer", text: HOURS },
-      { id: "k1", kind: "user", text: "/context" },
+      { id: "k1", kind: "user", text: "/context", command: true },
       { id: "k3", kind: "output", text: CONTEXT },
-      { id: "k4", kind: "user", text: "/rename parse-duration" },
+      { id: "k4", kind: "user", text: "/rename parse-duration", command: true },
       { id: "k5", kind: "output", text: RENAMED },
-      { id: "b1", kind: "user", text: "! npm test -- --grep parseDuration" },
+      { id: "b1", kind: "user", text: "! npm test -- --grep parseDuration", command: true },
       { id: "b2", kind: "output", text: ["```", "✔ parseDuration(\"2h\")", "✔ parseDuration(\"90m\")", "", "2 passing", WARNED, "```"].join("\n") },
     ],
-    live: { connected: false, state: "idle", rows: [] },
+    live: { connected: false, state: "idle", answering: false, rows: [] },
   },
 };
 
@@ -229,15 +248,18 @@ export const LIVE_ANSWER = {
   served: {
     thinking: {
       version: 1,
+      capabilities: CAPABILITIES,
       rows: askedRows,
-      live: { connected: true, state: "busy", rows: [{ id: "thinking-1", kind: "thinking", text: LOOKED }] },
+      live: { connected: true, state: "busy", answering: true, rows: [{ id: "thinking-1", kind: "thinking", text: LOOKED }] },
     },
     writing: {
       version: 1,
+      capabilities: CAPABILITIES,
       rows: askedRows,
       live: {
         connected: true,
         state: "busy",
+        answering: true,
         rows: [
           { id: "thinking-1", kind: "thinking", text: LOOKED, ms: 3000 },
           { id: "thinking-2", kind: "thinking", text: MISSING, ms: 9000 },
@@ -247,13 +269,14 @@ export const LIVE_ANSWER = {
     },
     written: {
       version: 2,
+      capabilities: CAPABILITIES,
       rows: [
         ...askedRows,
         { id: "thinking-1", kind: "thinking", text: LOOKED, ms: 3000 },
         { id: "thinking-2", kind: "thinking", text: MISSING, ms: 9000 },
         { id: "a9", kind: "answer", text: ANSWER },
       ],
-      live: { connected: true, state: "idle", rows: [] },
+      live: { connected: true, state: "idle", answering: false, rows: [] },
     },
   },
 };
@@ -269,5 +292,73 @@ export const TEXTLESS_THINKING = {
     thinking: servedTextless(LIVE_ANSWER.served.thinking),
     writing: servedTextless(LIVE_ANSWER.served.writing),
     written: servedTextless(LIVE_ANSWER.served.written),
+  },
+};
+
+const WAITING = "Lass die Tests für Sekunden weg.";
+const SENT = 'Bitte prüfe "parseDuration(\'1h\')" in `src/time.js`:\n\n- Stunden & Minuten\n- <90m> ergibt 5400 s \\ 100 %?';
+const WAITING_ID = "m0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+const SENT_ID = "m9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+const BY_CHAT = { kind: "plugin", name: "campfire-claude", asUser: true };
+const steered = {
+  ...base("q1", "a6"), type: "attachment",
+  attachment: { type: "queued_command", prompt: WAITING, source_uuid: "c3", commandMode: "prompt", origin: BY_CHAT, timestamp: "2026-12-01T09:02:00.000Z", sentAs: "system" },
+};
+const stopped = { ...base("i1", "q1"), type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } };
+const submitted = {
+  ...base("u4", "i1"), type: "user", origin: BY_CHAT, promptSource: "system", turnOrigin: "system", queuePriority: "later",
+  message: { role: "user", content: SENT },
+};
+const thinkingNow = LIVE_ANSWER.served.thinking.live.rows;
+const steeredRows = [...askedRows, { id: "q1", kind: "user", text: WAITING }];
+const stoppedRows = [...steeredRows, { id: "thinking-1", kind: "thinking", text: LOOKED, ms: 6000 }];
+
+export const SENT_MESSAGES = {
+  waiting: { id: WAITING_ID, text: WAITING },
+  sent: { id: SENT_ID, text: SENT },
+  reportedBefore: LIVE_ANSWER.reported.slice(0, LIVE_ANSWER.points.thinking),
+  steps: {
+    queue: {
+      asked: { path: "/send", body: { id: WAITING_ID, text: WAITING, lane: "queue" } },
+      command: `campfire-helper: send ${JSON.stringify({ id: WAITING_ID, text: WAITING, lane: "queue" })}`,
+      reported: [{ type: "queued", id: WAITING_ID }],
+    },
+    steer: {
+      asked: { path: "/send", body: { id: WAITING_ID, text: WAITING, lane: "steer" } },
+      command: `campfire-helper: send ${JSON.stringify({ id: WAITING_ID, text: WAITING, lane: "steer" })}`,
+      submitted: { text: WAITING, asUser: true, wait: false },
+      reported: [{ type: "sent", id: WAITING_ID }],
+    },
+    stop: {
+      asked: { path: "/stop", body: {} },
+      command: "campfire-helper: stop {}",
+      aborted: { turnId: TURN },
+      reported: [{ type: "end", turn: TURN, at: 7000 }, { type: "state", state: "idle" }],
+    },
+    takeBack: {
+      asked: { path: "/take-back", body: { id: WAITING_ID } },
+      command: `campfire-helper: take-back ${JSON.stringify({ id: WAITING_ID })}`,
+      reported: [{ type: "taken-out", id: WAITING_ID }],
+      went: [{ type: "went", id: WAITING_ID }],
+    },
+    send: {
+      asked: { path: "/send", body: { id: SENT_ID, text: SENT, lane: "steer" } },
+      command: `campfire-helper: send ${JSON.stringify({ id: SENT_ID, text: SENT, lane: "steer" })}`,
+      submitted: { text: SENT, asUser: true },
+      reported: [{ type: "sent", id: SENT_ID }],
+    },
+  },
+  session: {
+    steered: [...asked, steered],
+    sent: [...asked, steered, stopped, submitted],
+  },
+  served: {
+    sending: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", answering: true, rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
+    queued: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", answering: true, rows: thinkingNow, messages: [{ id: WAITING_ID, text: WAITING, state: "queued" }] } },
+    steered: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "busy", answering: true, rows: [...thinkingNow, { id: WAITING_ID, kind: "user", text: WAITING }] } },
+    steeredSaved: { version: 2, capabilities: CAPABILITIES, rows: steeredRows, live: { connected: true, state: "busy", answering: true, rows: thinkingNow } },
+    stopped: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", answering: false, rows: [] } },
+    sent: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", answering: false, rows: [{ id: SENT_ID, kind: "user", text: SENT }] } },
+    sentSaved: { version: 4, capabilities: CAPABILITIES, rows: [...stoppedRows, { id: "u4", kind: "user", text: SENT }], live: { connected: true, state: "idle", answering: false, rows: [] } },
   },
 };

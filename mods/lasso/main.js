@@ -6859,6 +6859,28 @@ export function typeTone(t, item) {
 
 export const unzoomed = (px) => px / (Number(settings()?.zoom) || 1);
 
+// ==== lib/button.js ====
+
+// A button; `primary` is the solid one. A disabled one ignores clicks.
+export function button(t, id, label, primary, action, disabled = false) {
+  return div()
+    .id(id)
+    .px(12)
+    .py(7)
+    .rounded(6)
+    .text_size(12)
+    .cursor_pointer()
+    .opacity(disabled ? 0.5 : 1)
+    .bg(primary ? t.solid : t.raised)
+    .text_color(primary ? t.solid_foreground : t.foreground)
+    .when(primary, (el) => el.font_semibold())
+    .hover((s) => s.bg(primary ? t.accent : t.hover))
+    .on_click((_e, cx) => {
+      if (!disabled) action(cx);
+    })
+    .child(label);
+}
+
 // ==== src/lasso/ui/helpers.js ====
 
 // Which tones and tints these helpers take: tones.js.
@@ -6968,26 +6990,6 @@ export const loadingLine = (t, text = LOADING) => h_flex().gap(8).text_size(12).
 // "<shown>/<total>" where the filter or "nur meine" hides some, else the
 // total.
 export const shownOf = (shown, total) => (shown < total ? `${shown}/${total}` : String(total));
-
-// A button; `primary` is the solid one. A disabled one ignores clicks.
-export function button(t, id, label, primary, action, disabled = false) {
-  return div()
-    .id(id)
-    .px(12)
-    .py(7)
-    .rounded(6)
-    .text_size(12)
-    .cursor_pointer()
-    .opacity(disabled ? 0.5 : 1)
-    .bg(primary ? t.solid : t.raised)
-    .text_color(primary ? t.solid_foreground : t.foreground)
-    .when(primary, (el) => el.font_semibold())
-    .hover((s) => s.bg(primary ? t.accent : t.hover))
-    .on_click((_e, cx) => {
-      if (!disabled) action(cx);
-    })
-    .child(label);
-}
 
 // A backdrop over the whole board that swallows presses, with a panel on
 // it.
@@ -8170,16 +8172,6 @@ export function thumbOf(s, min = 16) {
   return { start, length };
 }
 
-export function spanStarts(lengths, gap, pad = 0) {
-  const starts = [];
-  let at = pad;
-  for (const length of lengths) {
-    starts.push(at);
-    at += length + gap;
-  }
-  return { starts, content: lengths.length ? at - gap : pad };
-}
-
 // The block's offset when it draws the details of the item `key`: 0 for
 // another item than the last (ui.at), at once, kept within the content,
 // which a resize or a refresh may have changed.
@@ -8211,6 +8203,30 @@ export const keptScroll = (ui) => ({ offset: ui.offset, viewport: ui.viewport, c
 export function restoreScroll(ui, key, back) {
   Object.assign(ui, { at: key, viewport: back.viewport, content: back.content, sizes: back.sizes });
   jumpTo(ui, back.offset);
+}
+
+// ==== lib/spans.js ====
+
+export function spanStarts(lengths, gap, pad = 0) {
+  const starts = [];
+  let at = pad;
+  for (const length of lengths) {
+    starts.push(at);
+    at += length + gap;
+  }
+  return { starts, content: lengths.length ? at - gap : pad };
+}
+
+// herdr runs a scroll_to_item at its next frame: until the handle has moved from
+// where it stood (`from`), the list stands where that scroll goes (`to`).
+export function reveal(s, from, to) {
+  s.revealed = from === to ? null : { from, to };
+}
+
+export function scrolledOffset(s, offset) {
+  if (s.revealed?.from === offset) return s.revealed.to;
+  s.revealed = null;
+  return offset;
 }
 
 // ==== src/lasso/ui/related.js ====
@@ -10669,6 +10685,50 @@ export const sprintsModal = {
   },
 };
 
+// ==== lib/enter.js ====
+
+// herdr's Enter leaves the active cursor after its own line break.
+
+export function takeBackEnter(input, before) {
+  const text = input.value();
+  const at = input.selected_range().start - 1;
+  const end = before.length - (text.length - at - 1);
+  const single = end >= at && text === `${before.slice(0, at)}\n${before.slice(end)}`;
+  input.set_value(before);
+  input.set_selected_range(single ? { start: at, end } : { start: before.length, end: before.length });
+  return single;
+}
+
+export const REBOUND = "Tasten neu gebunden – bitte Enter noch einmal";
+
+// A plain Enter, or Ctrl+Enter (secondary), gets to an input's submit only
+// where the mod's own binding of it is missing (dropped by a load of
+// keys.json, or never bound), after herdr put a line break in place of each
+// selection and told "change". set_value tells no "change": reset() follows
+// it.
+export function enterFallback(input, { rebind, enter, enterNow = null, rebound, changed = () => {} }) {
+  let before = input.value();
+  let now = before;
+  input.on("change", (e, cx) => {
+    before = now;
+    now = input.value();
+    changed(cx);
+  });
+  return {
+    reset(text) {
+      before = now = text;
+    },
+    submit(e, cx) {
+      if (e?.shift || (e?.secondary && !enterNow)) return;
+      now = before;
+      rebind(cx);
+      if (!takeBackEnter(input, before)) return rebound(cx);
+      if (e?.secondary) enterNow(cx);
+      else enter(cx);
+    },
+  };
+}
+
 // ==== src/lasso/ui/modals/start.js ====
 
 // The start dialog: opens an item's session in the folder of the repo
@@ -11137,39 +11197,16 @@ function chooseSpace(m, row) {
   m.error = null;
 }
 
-// A plain Enter gets to the message's submit only where the board's binding
-// (MESSAGE_KEYS) is missing (dropped by a load of keys.json, or never
-// bound), after herdr put a line break in place of each selection and told
-// "change".
 function wireMessage(b, m, input) {
-  let before = input.value();
-  let now = before;
-  input.on("change", () => {
-    before = now;
-    now = input.value();
+  const fallback = enterFallback(input, {
+    rebind: (cx) => b.bindKeys(cx),
+    enter: (cx) => startModal.start(b, cx),
+    rebound: (cx) => {
+      m.error = REBOUND;
+      cx.notify();
+    },
   });
-  wireTextField(b, m, input, "message", (e, cx) => {
-    if (e?.shift || e?.secondary) return;
-    now = before;
-    b.bindKeys(cx);
-    const single = takeBackEnter(input, before);
-    if (!single) {
-      m.error = "Tasten neu gebunden – bitte Enter noch einmal";
-      return cx.notify();
-    }
-    startModal.start(b, cx);
-  });
-}
-
-// herdr's Enter leaves the active cursor after its own line break.
-function takeBackEnter(input, before) {
-  const text = input.value();
-  const at = input.selected_range().start - 1;
-  const end = before.length - (text.length - at - 1);
-  const single = end >= at && text === `${before.slice(0, at)}\n${before.slice(end)}`;
-  input.set_value(before);
-  input.set_selected_range(single ? { start: at, end } : { start: before.length, end: before.length });
-  return single;
+  wireTextField(b, m, input, "message", (e, cx) => fallback.submit(e, cx));
 }
 
 const tabsNamed = (name) => new Set(spaces().flatMap((s) => s.tabs.filter((t) => t.name === name).map((t) => t.id)));
@@ -11771,15 +11808,7 @@ export function scrollOf(handle) {
   return { offset: handle.offset().y, viewport: height || VIEWPORT_GUESS, width };
 }
 
-// herdr runs a key's scroll_to_item at its next frame: until the handle
-// has moved, the band stands where that scroll goes.
-function followed(s, at) {
-  if (s.revealed?.from === at.offset) return s.revealed.to;
-  s.revealed = null;
-  return at.offset;
-}
-
-const bandOffset = (s, at, content) => clampOffset(followed(s, at), content, at.viewport);
+const bandOffset = (s, at, content) => clampOffset(scrolledOffset(s, at.offset), content, at.viewport);
 
 export function placeBand(s, content, at) {
   const offset = bandOffset(s, at, content);
@@ -11796,13 +11825,12 @@ export function leftBand(s, at) {
 
 // As herdr's scroll_to_item(0) on a list scrolled to `at`.
 export function revealTop(s, at) {
-  s.revealed = { from: at.offset, to: 0 };
+  reveal(s, at.offset, 0);
 }
 
 // As herdr's scroll_to_item: the smallest scroll that shows the card.
 export function revealCard(s, at, content, top, height) {
-  const to = revealOffset({ offset: at.offset, viewport: at.viewport, content }, top, height);
-  s.revealed = to === at.offset ? null : { from: at.offset, to };
+  reveal(s, at.offset, revealOffset({ offset: at.offset, viewport: at.viewport, content }, top, height));
 }
 
 // A list of lines drawn in its band (a table's, an Issues tab's): its state

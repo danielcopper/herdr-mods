@@ -68,13 +68,39 @@ _Avoid_: reasoning
 
 **Live row**:\
 A row of the turn under way that Claude Code's file does not hold yet, a thinking or an answer's text so far, as
-campfire-claude reports it to the helper process piece by piece; once the file holds the answer, its saved row takes the
-live row's place.\
+campfire-claude reports it to the helper process piece by piece, or a message sent from the text field; once the file
+holds the answer or the message, its saved row takes the live row's place.\
 _Avoid_: stream, draft
 
 **Working line** ("Arbeitet"):\
 The line below the newest row with campfire's small fire, while the session is busy.\
 _Avoid_: spinner, loader
+
+**Text field** ("Nachricht an Claude Code"):\
+The field below the conversation that sends a message to the session through the helper process and campfire-claude,
+which submits it as the person's own words: Enter to the steer lane, Ctrl+X, then Enter, or Alt+Enter to the queue lane,
+and Ctrl+Enter sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden"
+beside it, or "Stop", which ends the running answer, also while it waits on the person, and stands there too while herdr
+reports the terminal working or waiting with no answer running.\
+_Avoid_: input, prompt box
+
+**Lane** (steer, queue):\
+Where a message from the text field goes: `steer`, into the running answer after the tool calls under way, or a turn of
+its own while the session is idle; `queue`, held by campfire-claude until the session is idle. Named as opencode names
+them, pi calling the queue lane follow-up (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`).\
+_Avoid_: now, later, follow-up
+
+**Queued message** ("Wartet"):\
+A message sent from the text field to the queue lane, which campfire-claude holds until the session is idle; it stands
+above the text field with "Jetzt senden" (to the steer lane), "Zurück ins Feld" and "Verwerfen"; the last two take it
+out only once campfire-claude has taken it out of its queue (one the session took meanwhile went, and is not put back).
+When the terminal's conversation changes, it goes to neither conversation but back into the text field.\
+_Avoid_: pending message, draft
+
+**Capabilities**:\
+The verbs (`send`, `stop`, `take-back`, `discard`) and lanes a helper process names as the ones its agent's mod carries
+out; the chat offers only those.\
+_Avoid_: features, permissions
 
 **campfire's settings file**:\
 `~/.config/herdr-app/campfire/settings.json`, this machine's alone; what it holds: `mods/campfire/RECIPE.md`,
@@ -82,7 +108,8 @@ _Avoid_: spinner, loader
 
 **Helper process**:\
 The process campfire-claude starts with an interactive Claude Code session in a herdr terminal and ends with it; it
-serves the session's conversation on `127.0.0.1` and names its address and token in the terminal's label `campfire`.\
+serves the session's conversation on `127.0.0.1` and names its address and token in the terminal's label `campfire`, and
+takes the chat's verbs (send, stop, take back, discard), which campfire-claude carries out on the session.\
 _Avoid_: server, daemon, sidecar
 
 **Recorded sequence**:\

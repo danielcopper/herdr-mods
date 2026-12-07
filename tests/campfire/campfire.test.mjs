@@ -9,7 +9,7 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 import { HERDR_GLOBALS, catppuccinTheme, copperTheme, deferred, element, fakeCx, fakeHerdr, rowHandlerRefused, settle, virtualList } from "../herdr-host.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,8 +50,62 @@ function docAnswer(host, request) {
 
 const APP_HOME = "/home/sample-user/.config/herdr-app";
 const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
+// herdr's multi-line input, as lasso's tests fake it: set_value tells no
+// "change" and puts the cursor at the start; type() is the person typing
+// (the cursor after the text, "change" told); enter() is herdr's own Enter,
+// where no binding of the mod's took it: a line break in place of the
+// selection, the cursor after it, "change" and then "submit" told, with
+// `shift` and `secondary` (Ctrl+Enter). replace() puts text in place of the
+// selection as typing does; focus() gives it the keyboard (host.keyboard
+// "field"), loseFocus() tells "blur"; set_auto_grow is recorded in `autoGrow`.
+function textarea(host, opts) {
+  let value = "";
+  let range = { start: 0, end: 0 };
+  const on = {};
+  const area = {
+    placeholder: opts?.placeholder ?? "",
+    autoGrow: null,
+    on: (event, fn) => ((on[event] = fn), true),
+    value: () => value,
+    set_value: (v) => {
+      value = v;
+      range = { start: 0, end: 0 };
+    },
+    selected_range: () => ({ ...range }),
+    // A second selection after the active one, as a person's second cursor makes; set_selected_range removes it.
+    otherSelection: null,
+    set_selected_range: (r) => {
+      if (!(Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 0 && r.start <= r.end && r.end <= value.length)) throw new Error("token range is outside the document or empty");
+      range = { ...r };
+      area.otherSelection = null;
+    },
+    replace: (text) => {
+      const other = area.otherSelection;
+      if (other) value = `${value.slice(0, other.start)}${text}${value.slice(other.end)}`;
+      value = `${value.slice(0, range.start)}${text}${value.slice(range.end)}`;
+      range = { start: range.start + text.length, end: range.start + text.length };
+      on.change?.({}, { notify: () => {} });
+    },
+    set_auto_grow: (min, max) => (area.autoGrow = [min, max]),
+    focus: () => (host.keyboard = "field"),
+    loseFocus: (cx) => cx.call((own) => on.blur?.({}, own)),
+    type: (text, cx) => {
+      value = text;
+      range = { start: text.length, end: text.length };
+      cx.call((own) => on.change?.({}, own));
+    },
+    enter: (cx, { shift = false, secondary = false } = {}) => {
+      value = `${value.slice(0, range.start)}\n${value.slice(range.end)}`;
+      range = { start: range.start + 1, end: range.start + 1 };
+      cx.call((own) => on.change?.({}, own));
+      cx.call((own) => on.submit?.({ shift, secondary }, own));
+    },
+  };
+  return area;
+}
+
 // The fake herdr: fetch calls wait until a test answers them; terminals() is
-// `terminalList`, focused() `focus`, props() `copyProps`, theme()
+// `terminalList`, agents() `agentList` (none by default), focused() `focus`, props() `copyProps`, theme()
 // `colors`, settings() `{ zoom }`, readTextFile() of the chat's settings
 // file `settingsText` (an Error: it rejects with it); each a test may change.
 // exec answers `hc connect` as herdr-core does from the layout document in
@@ -109,6 +163,8 @@ function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVE
       calls.push({ url, options, ...d });
       return d.promise;
     },
+    agentList: [],
+    agents: () => host.agentList,
     terminals: () => host.terminalList,
     focused: () => host.focus,
     props: () => host.copyProps,
@@ -119,12 +175,25 @@ function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVE
     v_flex: () => element("v_flex"),
     "TextView.markdown": (id, text) => Object.assign(element("textview"), { viewId: id, source: text }),
     "Scrollbar.vertical": (id) => Object.assign(element("scrollbar"), { listId: id }),
+    "TextareaState.new": (opts) => (host.field = textarea(host, opts)),
+    "Textarea.new": (state) => Object.assign(element("textarea"), { state }),
+    keyboard: null,
+    nextCommand: () => {
+      host.commandWait = deferred();
+      return host.commandWait.promise;
+    },
+    command: async (name) => {
+      host.commandWait.resolve(name);
+      await settle();
+    },
+    scrolledTo: [],
     v_virtual_list: (...args) => host.laidOut(virtualList(...args)),
     scroll: { y: 0, viewport: 0, content: 0 },
     "VirtualListScrollHandle.new": () => ({
       offset: () => ({ x: 0, y: host.scroll.y }),
       viewport_size: () => ({ width: 0, height: host.scroll.viewport }),
       content_size: () => ({ width: 0, height: host.scroll.content }),
+      scroll_to_item: (index, how) => host.scrolledTo.push([index, how]),
       scroll_to_bottom: () => {
         host.scrolledToBottom++;
         if (host.scroll.drawn) host.scroll.toBottom = true;
@@ -168,11 +237,13 @@ const PAIRED = "campfire.paired";
 const asked = (call) => `${call.url} ${call.options.headers[TOKEN_HEADER]}`;
 const askOf = (address) => address.replace("#", `${PATH} `);
 
+const chatCx = (options = {}) => fakeCx({ focusHandle: () => ({ focus: () => (globalThis.__chatHost.keyboard = "list") }), ...options });
+
 async function openChat(options = {}) {
   const host = fakeHost({ labels: { [LABEL]: ADDRESS }, ...options });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = fakeCx();
+  const cx = chatCx(options.cx);
   view.init(host.copyProps, cx);
   await settle();
   return { view, cx, host };
@@ -993,7 +1064,7 @@ async function pairChat({ layout, settingsText = null, props = SAVED_CONVERSATIO
   const host = fakeHost({ layout, settingsText, props, focus, labels });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = fakeCx();
+  const cx = chatCx();
   view.init(host.copyProps, cx);
   await settle();
   return { view, cx, host };
@@ -1060,7 +1131,7 @@ test("no write happens while herdr's panes or tabs and the document disagree; on
   host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
   globalThis.__chatHost = host;
   const view = new chat.default();
-  const cx = fakeCx();
+  const cx = chatCx();
   view.init(host.copyProps, cx);
   await settle();
   assert.ok(host.docCalls.some((c) => c.method === "doc.get"));
@@ -1096,7 +1167,7 @@ test("the swap waits while herdr's panes and the document disagree", async () =>
   const host = fakeHost({ layout: pairedLayout(), props: { overlay: OVERLAY }, focus: { pane: "p-chat", terminal: null } });
   host.paneList = panesOf(host.layout.value).filter((p) => p.pane !== "p-other");
   globalThis.__chatHost = host;
-  const cx = fakeCx();
+  const cx = chatCx();
   new chat.default().init(host.copyProps, cx);
   await settle();
   assert.deepEqual(written(host), []);
@@ -1191,7 +1262,7 @@ test("where herdr's layout document cannot be read, the chat says so in a line b
   host.docAnswer = () => ({ error: { message: "no document herdr-app\nmore" } });
   globalThis.__chatHost = host;
   const view = new chat.default();
-  view.init(host.copyProps, fakeCx());
+  view.init(host.copyProps, chatCx());
   await settle();
   assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unpaired("no document herdr-app"));
 });
@@ -1203,7 +1274,7 @@ test("mod.open opens campfire as a popup of one pixel without a frame: the copy 
 
 const withTab = (doc, root, id = "c2") => ({ spaces: [{ ...doc.spaces[0], tabs: [...doc.spaces[0].tabs, { id, name: "2", root }] }] });
 const bodies = (host) => host.notified.map((n) => n.body);
-async function overlayOn(host, cx = fakeCx()) {
+async function overlayOn(host, cx = chatCx()) {
   globalThis.__chatHost = host;
   new chat.default().init(host.copyProps, cx);
   await settle();
@@ -1243,7 +1314,7 @@ test("a write herdr refuses, as it saved a change of its own since the read, is 
     host.layout = { ...host.layout, version: host.layout.version + 1 };
     return null;
   };
-  const cx = fakeCx();
+  const cx = chatCx();
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, cx);
@@ -1258,7 +1329,7 @@ test("a write herdr refuses, as it saved a change of its own since the read, is 
 test("where herdr's layout document cannot be read, the chat tries again a watch later, then less and less often, and the line goes once the pair is made", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.docAnswer = () => ({ error: { message: "no document herdr-app" } });
-  const cx = fakeCx();
+  const cx = chatCx();
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, cx);
@@ -1281,7 +1352,7 @@ test("where herdr's layout document cannot be read, the chat tries again a watch
 test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
-  const cx = fakeCx();
+  const cx = chatCx();
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, cx);
@@ -1446,7 +1517,7 @@ test("where hc cannot write the terminal's label, the chat says so in a line bel
   host.hcAnswer = () => ({ code: 1, stdout: "", stderr: "hc: no terminal t7\nmore" });
   const view = new chat.default();
   globalThis.__chatHost = host;
-  view.init(host.copyProps, fakeCx());
+  view.init(host.copyProps, chatCx());
   await settle();
   assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unlabeled("hc: no terminal t7"));
 });
@@ -1550,4 +1621,869 @@ test("once the chat has shown its terminal for a helper process gone, a swap bac
   host.layout = { value: pairedLayout(), version: host.layout.version + 1 };
   await cx.tick();
   assert.equal(written(host).length, 1);
+});
+
+const ORIGIN = ADDRESS.split("#")[0];
+const TOKEN = ADDRESS.split("#")[1];
+const { waiting: WAITING_MESSAGE, sent: SENT_MESSAGE } = SENT_MESSAGES;
+const withId = (served, recorded, given) => JSON.parse(JSON.stringify(served).replaceAll(recorded, given));
+function posted(host) {
+  const posts = host.calls.filter((c) => c.options?.method === "POST");
+  for (const p of posts) assert.equal(p.options.headers[TOKEN_HEADER], TOKEN);
+  return posts.map((c) => [c.url.replace(ORIGIN, ""), JSON.parse(c.options.body)]);
+}
+const lastSentId = (host) => posted(host).filter(([path]) => path === "/send").at(-1)[1].id;
+// herdr running the field's bound key: the action's handler, which must stop it, as herdr runs any action a mod leaves as its own command.
+function act(view, cx, action) {
+  const box = byId(view.render(), "campfire-field");
+  const handler = box.calls.find((c) => c[0] === "on_action" && c[1] === action)?.[2];
+  assert.ok(handler, `the field has no handler for ${action}`);
+  const stopped = cx.stopped;
+  cx.call((own) => handler({}, own));
+  assert.equal(cx.stopped, stopped + 1);
+}
+const click = (view, cx, id) => cx.call((own) => byId(view.render(), id).with.on_click[0]({}, own));
+const armedLine = (view) => byId(view.render(), "campfire-field-armed");
+// A key herdr hands the field's frame: no binding took it (down), or it was let go (up); whether the frame stopped it.
+function fieldKey(view, cx, handler, key) {
+  const box = byId(view.render(), "campfire-field");
+  const stopped = cx.stopped;
+  cx.call((own) => box.with[handler][0]({ key, keystroke: key, modifiers: {} }, own));
+  return cx.stopped > stopped;
+}
+const fieldContext = (view) => byId(view.render(), "campfire-field").with.key_context[0];
+// The helper's answer to the first open request to `path`.
+async function answerAt(host, path, result = ok("{}")) {
+  const call = host.calls.find((c) => !c.done && c.url.endsWith(path));
+  assert.ok(call, `no open request to ${path}`);
+  call.done = true;
+  call.resolve({ status: result.status, ok: result.status >= 200 && result.status < 300, url: call.url, text: async () => result.body });
+  await settle();
+}
+const pressedKeys = (host) => host.hcCalls.filter((args) => args[0] === "keys");
+// herdr reporting the session idle after the Escape, and the chat looking again.
+async function wentIdle(host, cx) {
+  host.agentList = [{ address: TERM, status: "idle" }];
+  await cx.wake();
+}
+const withMessages = (served, messages) => ({ ...served, live: { ...served.live, messages } });
+
+test("Enter sends the field's text to the helper process as it is, with an id of its own, empties the field and shows the message as the person's bubble at once; it stays one bubble once the helper serves it", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  assert.deepEqual(cx.bound, chat.FIELD_KEYS);
+  assert.deepEqual(cx.bound.find((k) => k.keystroke === "enter"), { keystroke: "enter", action: "campfire_send", context: "CampfireField > Input" });
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.equal(host.field.value(), "");
+  const id = lastSentId(host);
+  assert.match(id, /^m[0-9a-f]{32}$/);
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.send.asked.body, id }]]);
+  assert.equal(shown(view).at(-1), SENT_MESSAGE.text);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sent, SENT_MESSAGE.id, id))));
+  assert.deepEqual(shown(view).filter((s) => s === SENT_MESSAGE.text).length, 1);
+  await polled(live, SENT_MESSAGES.served.sentSaved, false);
+  assert.deepEqual(shown(view).filter((s) => s === SENT_MESSAGE.text).length, 1);
+  assert.equal(listOf(view.render()).getKey(SENT_MESSAGES.served.sentSaved.rows.length - 1), "u4");
+});
+
+test("Shift+Enter is the field's own line break: the mod binds no Shift+Enter, and sends nothing for it", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  assert.ok(!chat.FIELD_KEYS.some((k) => k.keystroke.includes("shift")));
+  host.field.type("Erste Zeile", cx);
+  host.field.enter(cx, { shift: true });
+  await settle();
+  assert.equal(host.field.value(), "Erste Zeile\n");
+  assert.deepEqual(posted(host), []);
+  assert.ok(view.render());
+});
+
+test("where herdr dropped the field's keys, its own Enter is taken back, the keys are bound again and the text is sent to the steer lane; Ctrl+Enter there sends now", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  host.field.enter(cx);
+  await settle();
+  assert.equal(host.field.value(), "");
+  assert.deepEqual(cx.bound, [...chat.FIELD_KEYS, ...chat.FIELD_KEYS]);
+  host.field.type(SENT_MESSAGE.text, cx);
+  host.field.enter(cx, { secondary: true });
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  await wentIdle(host, cx);
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", WAITING_MESSAGE.text, "steer"], ["/send", SENT_MESSAGE.text, "queue"]]);
+  assert.ok(view.render());
+});
+
+test(`the field grows with its text up to ${chat.FIELD_ROWS} lines, then scrolls`, async () => {
+  const { view, host } = await liveChat();
+  assert.equal(chat.FIELD_ROWS, 8);
+  assert.deepEqual(host.field.autoGrow, [1, 8]);
+  assert.equal(find(view.render(), (e) => e.kind === "textarea").state, host.field);
+  assert.equal(host.field.placeholder, "Nachricht an Claude Code");
+});
+
+test("Enter while an answer runs sends the field's text to the steer lane, into the running answer", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
+});
+
+test('Ctrl+X, then Enter, however long after, queues the message: a line above the field says so meanwhile; it waits above the field until the session takes it, with "Jetzt senden", "Zurück ins Feld" and "Verwerfen"; "Jetzt senden" sends it to the steer lane, into the running answer', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.keystroke.startsWith("ctrl-x")), { keystroke: "ctrl-x", action: "campfire_queue_next", context: "CampfireField > Input" });
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(textOf(armedLine(view)), "Strg+X: Enter reiht ein, Esc bricht ab");
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.equal(armedLine(view), null);
+  const id = lastSentId(host);
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.queue.asked.body, id }]]);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.queued, WAITING_MESSAGE.id, id))));
+  assert.ok(!shown(view).includes(WAITING_MESSAGE.text), "no bubble while it waits");
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt sendenZurück ins FeldVerwerfen`);
+  click(view, cx, `campfire-message-${id}-send`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id }]);
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.steered, WAITING_MESSAGE.id, id))));
+  assert.equal(byId(view.render(), `campfire-message-${id}`), null);
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+  await polled(live, SENT_MESSAGES.served.steeredSaved);
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+});
+
+test("Esc after Ctrl+X cancels it and leaves the keyboard in the field, where the next Enter sends to the steer lane", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.focus();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  assert.equal(host.keyboard, "field");
+  assert.equal(armedLine(view), null);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
+});
+
+test("any other key after Ctrl+X cancels it and does what it does; so does the field losing the keyboard", async () => {
+  const { view, cx, host } = await liveChat();
+  const armed = () => (act(view, cx, chat.FIELD_ACTIONS.queueNext), assert.ok(armedLine(view)));
+  armed();
+  assert.equal(fieldKey(view, cx, "on_key_up", "x"), false, "the release of Ctrl+X's own key");
+  assert.ok(armedLine(view));
+  assert.equal(fieldKey(view, cx, "on_key_down", "a"), false, "the key goes on to the field");
+  assert.equal(armedLine(view), null);
+  armed();
+  fieldKey(view, cx, "on_key_up", "backspace");
+  assert.equal(armedLine(view), null, "a key the field's own bindings take, at its release");
+  armed();
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(armedLine(view), null);
+  armed();
+  host.field.loseFocus(cx);
+  assert.equal(armedLine(view), null);
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
+});
+
+test("Ctrl+X with text selected in the field cuts it, as the field's own Ctrl+X does", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type("Hallo Welt", cx);
+  host.field.set_selected_range({ start: 0, end: 6 });
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  assert.equal(cx.clipboard, "Hallo ");
+  assert.equal(host.field.value(), "Welt");
+  assert.deepEqual(host.field.selected_range(), { start: 0, end: 0 });
+  assert.equal(armedLine(view), null);
+  host.field.type("Hallo Welt Ende", cx);
+  host.field.set_selected_range({ start: 0, end: 6 });
+  host.field.otherSelection = { start: 11, end: 15 };
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  assert.equal(cx.clipboard, "Hallo ");
+  assert.equal(host.field.value(), "Welt Ende", "with several cursors it cuts only what it copied");
+});
+
+test("where herdr dropped the field's keys after a Ctrl+X, the field's own Enter still queues", async () => {
+  const { view, cx, host } = await liveChat();
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  host.field.type(WAITING_MESSAGE.text, cx);
+  assert.equal(fieldKey(view, cx, "on_key_down", "enter"), false);
+  host.field.enter(cx);
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", WAITING_MESSAGE.text, "queue"]]);
+  assert.equal(armedLine(view), null);
+});
+
+test("Alt+Enter, pi's key, queues the message too, with no timing to keep", async () => {
+  const { view, cx, host } = await liveChat();
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.keystroke === "alt-enter"), { keystroke: "alt-enter", action: chat.FIELD_ACTIONS.queue, context: `${chat.FIELD_CONTEXT} > Input` });
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.queue.asked.body, id: lastSentId(host) }]]);
+});
+
+test("Ctrl+Enter sends now: the queued messages leave campfire-claude's queue, Escape stops the running answer, and once the session is idle their texts and the field's go to it together, one message", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.action === chat.FIELD_ACTIONS.sendNow), { keystroke: "ctrl-enter", action: "campfire_send_now", context: "CampfireField > Input" });
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.equal(host.field.value(), "");
+  assert.deepEqual(pressedKeys(host), [], "no Escape before the discard is answered");
+  await answerAt(host, "/discard");
+  assert.equal(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`), null);
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.ok(!posted(host).some(([path]) => path === "/send"), "the message waits until the answer has stopped");
+  await wentIdle(host, cx);
+  assert.deepEqual(posted(host).map(([path, body]) => (path === "/send" ? [path, body.text, body.lane] : [path, body])), [
+    ["/discard", { id: WAITING_MESSAGE.id }],
+    ["/send", `${WAITING_MESSAGE.text}\n\n${SENT_MESSAGE.text}`, "queue"],
+  ]);
+});
+
+test("Ctrl+Enter in an empty field sends the queued messages now, together, once the running answer stops", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/discard");
+  await wentIdle(host, cx);
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/discard", undefined, undefined], ["/send", WAITING_MESSAGE.text, "queue"]]);
+});
+
+test("Ctrl+Enter leaves out of what it sends a queued message the session took before campfire-claude could take it out", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/discard", ok(JSON.stringify({ went: true })));
+  await wentIdle(host, cx);
+  const [path, body] = posted(host).at(-1);
+  assert.deepEqual([path, body.text, body.lane], ["/send", SENT_MESSAGE.text, "queue"]);
+});
+
+test("a discard for Ctrl+Enter the helper process refuses is named above the field, and that message stays out of what is sent", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/discard", { status: 504, body: JSON.stringify({ error: "campfire-claude hat nicht geantwortet" }) });
+  await wentIdle(host, cx);
+  const [path, body] = posted(host).at(-1);
+  assert.deepEqual([path, body.text, body.lane], ["/send", SENT_MESSAGE.text, "queue"]);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: campfire-claude hat nicht geantwortet");
+});
+
+test("where herdr cannot press Escape in the terminal, Ctrl+Enter's stop goes to campfire-claude; one the helper process refuses is named above the field, and the field's text still goes to the queue lane", async () => {
+  const { view, cx, host } = await liveChat();
+  host.hcAnswer = (args) => (args[0] === "keys" ? { code: 1, stdout: "", stderr: "no such terminal" } : undefined);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  await answerAt(host, "/stop", { status: 404, body: JSON.stringify({ error: "not found" }) });
+  await answerAt(host, "/send");
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/stop", undefined, undefined], ["/send", SENT_MESSAGE.text, "queue"]]);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Die Antwort hält nicht an: not found");
+});
+
+test("Ctrl+Enter while no answer runs sends the field's text at once and stops nothing", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
+});
+
+test('while the session works "Stop" stands beside the field in place of "Senden" and ends the running answer with Escape in the terminal, as the person\'s own Stop; idle, "Senden" sends', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  assert.equal(byId(view.render(), "campfire-send"), null);
+  assert.equal(textOf(byId(view.render(), "campfire-stop")), "Stop");
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.deepEqual(posted(host), []);
+  await wentIdle(host, cx);
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+  await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  host.field.type(SENT_MESSAGE.text, cx);
+  click(view, cx, "campfire-send");
+  await settle();
+  assert.deepEqual(posted(host).at(-1)[1].text, SENT_MESSAGE.text);
+  assert.equal(host.field.value(), "");
+});
+
+test('"Stop" stands beside the field also while the session waits on the person, as on a permission prompt', async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, state: "waiting" } }, false);
+  assert.equal(byId(view.render(), "campfire-send"), null);
+  host.agentList = [{ address: TERM, status: "blocked" }];
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.deepEqual(posted(host), []);
+});
+
+test('"Stop" stands beside the field also while herdr reports the terminal working or waiting on the person with no answer running, as when a Code Mode script that outlived its turn asks a question; it presses Escape there', async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  for (const status of ["working", "blocked"]) {
+    host.agentList = [{ address: TERM, status }];
+    assert.ok(byId(view.render(), "campfire-stop"), status);
+    assert.equal(byId(view.render(), "campfire-send"), null);
+  }
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.deepEqual(posted(host), []);
+  await wentIdle(host, cx);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+});
+
+test("Ctrl+Enter stops by the stop button's rule: also while herdr reports the terminal working with no answer running, and sends once it is idle", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.agentList = [{ address: TERM, status: "working" }];
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.deepEqual(posted(host), []);
+  await wentIdle(host, cx);
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
+});
+
+test('"Stop" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
+  const { view, cx, host } = await liveChat();
+  for (const status of ["idle", "done"]) {
+    host.agentList = [{ address: TERM, status }, { address: "t9", status: "working" }];
+    click(view, cx, "campfire-stop");
+    await settle();
+  }
+  assert.deepEqual(pressedKeys(host), []);
+  assert.deepEqual(posted(host), [["/stop", {}], ["/stop", {}]]);
+  host.agentList = [{ address: TERM, status: "working" }];
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+});
+
+test('one Escape per press of "Stop": the next only a second after the last, whatever herdr reports meanwhile', async () => {
+  const { view, cx, host } = await liveChat();
+  const realNow = Date.now;
+  let now = 50_000;
+  Date.now = () => now;
+  try {
+    const press = async () => (click(view, cx, "campfire-stop"), await settle(), pressedKeys(host).length);
+    host.agentList = [{ address: TERM, status: "working" }];
+    assert.equal(await press(), 1);
+    assert.equal(await press(), 1);
+    host.agentList = [{ address: TERM, status: "blocked" }];
+    assert.equal(await press(), 1);
+    now += chat.STOP_REPEAT_MS - 1;
+    assert.equal(await press(), 1);
+    now += 1;
+    assert.equal(await press(), 2);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('an Escape after which herdr does not report the terminal idle within a few seconds shows that the answer did not stop', async () => {
+  const { view, cx, host } = await liveChat();
+  host.agentList = [{ address: TERM, status: "working" }];
+  click(view, cx, "campfire-stop");
+  await settle();
+  for (let i = 1; i < chat.STOP_CHECKS; i++) await cx.wake();
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+  await cx.wake();
+  assert.equal(chat.STOP_CHECKS * chat.STOP_CHECK_MS, 3000);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Die Antwort hält nicht an: die Sitzung arbeitet nach 3 s noch");
+  assert.deepEqual(posted(host), []);
+});
+
+test("where herdr lists no agent for the terminal, the helper process decides: no answer running, no key; one that stops after the Escape leaves no line", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const told = [];
+  const idle = new chat.Stopper({ terminal: TERM, tell: async (verb, body) => (told.push([verb, body]), { ok: true }) }, () => false);
+  const stopped = idle.stop(cx);
+  await settle();
+  assert.deepEqual(pressedKeys(host), []);
+  assert.deepEqual(await stopped, { ok: true });
+  assert.deepEqual(told, []);
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  await polled(live, SENT_MESSAGES.served.stopped, false);
+  for (let i = 0; i < chat.STOP_CHECKS; i++) await cx.wake();
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+  assert.deepEqual(posted(host), []);
+});
+
+test("a terminal herdr reports idle only during the last of the checks after an Escape leaves no line", async () => {
+  const { view, cx, host } = await liveChat();
+  host.agentList = [{ address: TERM, status: "working" }];
+  click(view, cx, "campfire-stop");
+  await settle();
+  for (let i = 1; i < chat.STOP_CHECKS; i++) await cx.wake();
+  await wentIdle(host, cx);
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+});
+
+test('where hc cannot press Escape, or the terminal is on another machine, "Stop" goes to campfire-claude, which ends the turn with $.turn.abort', async () => {
+  const { view, cx, host } = await liveChat();
+  host.hcAnswer = (args) => (args[0] === "keys" ? { code: 1, stdout: "", stderr: "no such terminal" } : undefined);
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(posted(host), [["/stop", {}]]);
+  host.hcAnswer = (args) => {
+    if (args[0] === "keys") throw new Error("hc is not installed");
+  };
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(posted(host), [["/stop", {}], ["/stop", {}]]);
+  const told = [];
+  const far = new chat.Stopper({ terminal: `laptop/${TERM}`, tell: async (verb, body) => (told.push([verb, body]), { ok: true }) }, () => true);
+  assert.deepEqual(await far.stop(cx), { ok: true });
+  assert.deepEqual(told, [["stop", {}]]);
+  assert.equal(pressedKeys(host).length, 2);
+});
+
+test('where herdr lists no agent for the terminal, the helper process decides: while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field, and while campfire-claude is not connected no "Stop" shows; where herdr reports the terminal waiting, "Stop" stands there', async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, host } = live;
+  const waiting = (served, more = {}) => ({ ...served, live: { ...served.live, state: "waiting", ...more } });
+  await polled(live, waiting(SENT_MESSAGES.served.stopped), false);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  assert.ok(byId(view.render(), "campfire-send"));
+  await polled(live, waiting(LIVE_ANSWER.served.thinking), false);
+  assert.ok(byId(view.render(), "campfire-stop"));
+  await polled(live, waiting(LIVE_ANSWER.served.thinking, { connected: false }), false);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  await polled(live, waiting(SENT_MESSAGES.served.stopped), false);
+  host.agentList = [{ address: TERM, status: "blocked" }];
+  assert.ok(byId(view.render(), "campfire-stop"));
+  assert.equal(byId(view.render(), "campfire-send"), null);
+});
+
+test("the up arrow in the empty field brings back the person's last message, again the one before, and down the later ones and the empty field; commands are left out, and an edited message moves the cursor again", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.sentSaved);
+  const recall = `${chat.FIELD_CONTEXT} ${chat.RECALL_CONTEXT}`;
+  assert.equal(fieldContext(view), recall);
+  assert.deepEqual(chat.FIELD_KEYS.filter((k) => k.context === `${chat.RECALL_CONTEXT} > Input`).map((k) => k.keystroke), ["up", "down"]);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  assert.deepEqual(host.field.selected_range(), { start: SENT_MESSAGE.text.length, end: SENT_MESSAGE.text.length });
+  assert.equal(fieldContext(view), recall);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), WAITING_MESSAGE.text);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), SAVED_CONVERSATION.conversation.rows[4].text, "past the commands, to the message before them");
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), SAVED_CONVERSATION.conversation.rows[0].text, "the first message stays");
+  act(view, cx, chat.FIELD_ACTIONS.newer);
+  assert.equal(host.field.value(), SAVED_CONVERSATION.conversation.rows[4].text);
+  host.field.type(`${host.field.value()}!`, cx);
+  assert.equal(fieldContext(view), chat.FIELD_CONTEXT, "edited: the arrows move the cursor");
+  host.field.type("", cx);
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  act(view, cx, chat.FIELD_ACTIONS.newer);
+  assert.equal(host.field.value(), "");
+  assert.deepEqual(chat.historyOf([{ kind: "user", text: "/clear", command: true }, { kind: "user", text: "! ls", command: true }, { kind: "user", text: "Hallo" }, { kind: "user", text: "Hallo" }, { kind: "answer", text: "Hi" }]), ["Hallo"]);
+});
+
+test("Esc in the field gives the conversation the keyboard, where the arrow keys, Page Up and Down, Home and End scroll it; up leaves the end, so new text does not pull it back", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  measureAll(view, cx, () => 40);
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.keystroke === "escape"), { keystroke: "escape", action: chat.FIELD_ACTIONS.leave, context: `${chat.FIELD_CONTEXT} > Input` });
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  assert.equal(host.keyboard, "list");
+  const rows = SENT_MESSAGES.served.stopped.rows.length;
+  Object.assign(host.scroll, { viewport: 200, content: rows * 52, y: rows * 52 - 200 });
+  const list = byId(view.render(), "campfire-list");
+  assert.ok(list.with.track_focus);
+  const key = (k, modifiers = {}) => {
+    const stopped = cx.stopped;
+    cx.call((own) => list.with.on_key_down[0]({ key: k, modifiers }, own));
+    return cx.stopped > stopped;
+  };
+  const at = Math.floor(host.scroll.y / 52);
+  assert.ok(key("up"));
+  assert.deepEqual(host.scrolledTo.at(-1), [at, "top"], "the item cut at the top comes whole");
+  assert.equal(view.follow, false);
+  const bottomBefore = host.scrolledToBottom;
+  await cx.tick();
+  assert.ok(view.render());
+  assert.equal(view.follow, false, "still at the end until herdr has scrolled up, the list does not follow");
+  assert.equal(host.scrolledToBottom, bottomBefore);
+  assert.ok(key("pageup"));
+  assert.deepEqual(host.scrolledTo.at(-1), [Math.floor((host.scroll.y - 200) / 52), "top"]);
+  assert.ok(key("home"));
+  assert.deepEqual(host.scrolledTo.at(-1), [0, "top"]);
+  const bottom = host.scrolledToBottom;
+  assert.ok(key("end"));
+  assert.equal(host.scrolledToBottom, bottom + 1);
+  assert.equal(view.follow, true);
+  assert.ok(!key("a"), "other keys go on to herdr");
+  assert.ok(!key("up", { control: true }));
+});
+
+test("when herdr gives the chat's pane the keyboard, the field takes it", async () => {
+  const { host } = await liveChat();
+  assert.notEqual(host.keyboard, "field");
+  await host.command("focus");
+  assert.equal(host.keyboard, "field");
+  assert.ok(JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8")).focusable, "herdr hands focus only to a focusable mod");
+});
+
+test("when the chat's pane gets the keyboard without a word from herdr, as the swap's pane.focus or a click on its tab gives it, the field takes it, once each time", async () => {
+  const { view, cx, host } = await liveChat({ focus: { pane: "p-other", terminal: "t9" } });
+  const looked = async () => (view.render(), await cx.fire());
+  await looked();
+  assert.equal(view.pair.pane, "p-chat");
+  assert.notEqual(host.keyboard, "field");
+  host.focus = { pane: "p-chat", terminal: null };
+  await looked();
+  assert.equal(host.keyboard, "field");
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  await looked();
+  assert.equal(host.keyboard, "list", "the pane keeps the keyboard: the field does not take it back");
+  host.focus = { pane: "p-other", terminal: "t9" };
+  await looked();
+  host.focus = { pane: "p-chat", terminal: null };
+  await looked();
+  assert.equal(host.keyboard, "field");
+});
+
+test("a chat that had the keyboard when it left the screen, hidden by the swap or behind another tab, where herdr draws it no more, gives it to the field again when it comes back", async () => {
+  const { view, cx, host } = await liveChat({ focus: { pane: "p-chat", terminal: null } });
+  const looked = async () => (view.render(), await cx.fire());
+  await looked();
+  assert.equal(host.keyboard, "field");
+  host.focus = { pane: "p-term", terminal: TERM };
+  host.keyboard = "terminal";
+  await cx.tick();
+  host.focus = { pane: "p-chat", terminal: null };
+  await looked();
+  assert.equal(host.keyboard, "field");
+});
+
+test("a chat that opens with the keyboard in its pane gives it to the field once the conversation is there; a new helper process later does not take it from the conversation", async () => {
+  const { view, cx, host } = await openChat({ focus: { pane: "p-chat", terminal: null } });
+  const looked = async () => (view.render(), await cx.fire());
+  await looked();
+  assert.notEqual(host.keyboard, "field");
+  await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
+  await looked();
+  assert.equal(host.keyboard, "field");
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  await looked();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(SENT_MESSAGES.served.stopped) });
+  await settle();
+  await looked();
+  assert.equal(host.keyboard, "list");
+});
+
+test('"Jetzt senden" for a waiting message the helper process refuses leaves that message waiting above the field, once, and names why', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const { id } = WAITING_MESSAGE;
+  await polled(live, SENT_MESSAGES.served.queued);
+  click(view, cx, `campfire-message-${id}-send`);
+  await settle();
+  await answerAt(host, "/send", { status: 409, body: JSON.stringify({ error: "sie ist schon gesendet" }) });
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht jetzt gesendet: sie ist schon gesendet");
+  assert.equal(findAll(view.render(), (e) => /^campfire-message-[^-]+$/.test(e.with.id?.[0] ?? "")).length, 1);
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt sendenZurück ins FeldVerwerfen`);
+  assert.ok(!shown(view).includes(WAITING_MESSAGE.text));
+});
+
+test('a message the helper process could not send shows its reason above the field, and "Jetzt senden" sends it again under its id to the steer lane; so does one whose sending failed in the chat', async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  await host.answer({ status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
+  assert.ok(!shown(view).includes(SENT_MESSAGE.text));
+  assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Nicht gesendet: der Helper-Prozess ist beschäftigt${SENT_MESSAGE.text.split("\n")[0]}Jetzt sendenZurück ins FeldVerwerfen`);
+  await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
+  click(view, cx, `campfire-message-${id}-send`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text, lane: "steer" }]);
+  await host.answer(ok("{}"));
+  const failed = withMessages(SENT_MESSAGES.served.stopped, [{ id, text: SENT_MESSAGE.text, state: "failed", reason: "a hook refused it" }, { id: 7 }, { id: "x", text: "y", state: "failed" }]);
+  await host.answer(ok(JSON.stringify(failed)));
+  assert.equal(findAll(view.render(), (e) => /^campfire-message-[^-]+$/.test(e.with.id?.[0] ?? "")).length, 1, "a message without its id, text or reason is not drawn");
+  assert.match(textOf(byId(view.render(), `campfire-message-${id}`)), /^Nicht gesendet: a hook refused it/);
+  click(view, cx, `campfire-message-${id}-send`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/send", { id, text: SENT_MESSAGE.text, lane: "steer" }]);
+});
+
+test('"Zurück ins Feld" takes a queued or failed message out of what campfire-claude holds and puts its text into the field, before what the field holds; "Verwerfen" takes it out and drops it; one the helper process does not give up stays, with the reason', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const other = { id: "m-other", text: "Noch etwas.", state: "failed", reason: "a hook refused it" };
+  await polled(live, withMessages(SENT_MESSAGES.served.queued, [...SENT_MESSAGES.served.queued.live.messages, other]));
+  host.field.type("Angefangen", cx);
+  click(view, cx, `campfire-message-${WAITING_MESSAGE.id}-take-back`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/take-back", { id: WAITING_MESSAGE.id }]);
+  await answerAt(host, "/take-back");
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.equal(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`), null);
+  click(view, cx, `campfire-message-${other.id}-discard`);
+  await settle();
+  assert.deepEqual(posted(host).at(-1), ["/discard", { id: other.id }]);
+  await answerAt(host, "/discard", { status: 409, body: JSON.stringify({ error: "der Helper-Prozess hält sie nicht" }) });
+  assert.ok(byId(view.render(), `campfire-message-${other.id}`));
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: der Helper-Prozess hält sie nicht");
+  click(view, cx, `campfire-message-${other.id}-discard`);
+  await settle();
+  await answerAt(host, "/discard");
+  assert.equal(byId(view.render(), `campfire-message-${other.id}`), null);
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+});
+
+test('"Zurück ins Feld" for a waiting message the session took meanwhile puts nothing back into the field: the chat says it went, and shows it as sent, once', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const { id } = WAITING_MESSAGE;
+  await polled(live, SENT_MESSAGES.served.queued);
+  host.field.type("Angefangen", cx);
+  click(view, cx, `campfire-message-${id}-take-back`);
+  await settle();
+  await answerAt(host, "/take-back", ok(JSON.stringify({ went: true })));
+  assert.equal(host.field.value(), "Angefangen");
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Schon an Claude Code gesendet.");
+  await polled(live, withId(SENT_MESSAGES.served.steered, WAITING_MESSAGE.id, id));
+  assert.equal(byId(view.render(), `campfire-message-${id}`), null);
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+  assert.deepEqual(posted(host).map(([path]) => path), ["/take-back"]);
+});
+
+test('a message whose sending failed in the chat goes back into the field with "Zurück ins Feld", or is dropped with "Verwerfen", without asking the helper process', async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const failSending = async (text) => {
+    host.field.type(text, cx);
+    act(view, cx, chat.FIELD_ACTIONS.send);
+    await settle();
+    await answerAt(host, "/send", { status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
+    return lastSentId(host);
+  };
+  const kept = await failSending(SENT_MESSAGE.text);
+  const dropped = await failSending(WAITING_MESSAGE.text);
+  const sends = posted(host).length;
+  click(view, cx, `campfire-message-${dropped}-discard`);
+  click(view, cx, `campfire-message-${kept}-take-back`);
+  await settle();
+  assert.equal(posted(host).length, sends);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
+});
+
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stop"; without the queue lane, Alt+Enter sends nothing and Ctrl+X promises no queueing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
+  const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
+  assert.ok(capabilities);
+  const live = await liveChat({}, bare);
+  const { view, cx, host } = live;
+  for (const id of ["campfire-field", "campfire-send", "campfire-stop"]) assert.equal(byId(view.render(), id), null, id);
+  await polled(live, { ...SENT_MESSAGES.served.queued, capabilities: { verbs: ["send"], lanes: ["steer"] } });
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  assert.ok(byId(view.render(), "campfire-send"));
+  assert.equal(textOf(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt senden`);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  assert.equal(armedLine(view), null, "no line promising a queue the helper does not offer");
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  await polled(live, { ...SENT_MESSAGES.served.queued, capabilities: { verbs: ["send", "take-back", "discard"], lanes: ["queue"] } });
+  assert.equal(textOf(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`)), `Wartet${WAITING_MESSAGE.text}Zurück ins FeldVerwerfen`);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+});
+
+test("a message the chat put back into the field when the terminal's helper process changed, which the new one serves as returned, is not put back twice", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  await settle();
+  const id = lastSentId(host);
+  host.field.type("Angefangen", cx);
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(withMessages(SENT_MESSAGES.served.stopped, [{ id, text: WAITING_MESSAGE.text, state: "returned" }])) });
+  await settle();
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.deepEqual(host.calls.filter((c) => c.options?.method === "POST").map((c) => c.url), [`${ORIGIN}/send`, `${OTHER.split("#")[0]}/take-back`]);
+});
+
+test("messages campfire-claude returns when the terminal's conversation changes come back into the field once, before what it holds, and the chat takes them back from the helper process", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  host.field.type("Angefangen", cx);
+  const returned = withMessages(SENT_MESSAGES.served.stopped, [{ ...WAITING_MESSAGE, state: "returned" }]);
+  await polled(live, returned, false);
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.equal(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`), null);
+  assert.deepEqual(posted(host), [["/take-back", { id: WAITING_MESSAGE.id }]]);
+  await answerAt(host, "/take-back");
+  await polled(live, returned, false);
+  assert.equal(host.field.value(), `${WAITING_MESSAGE.text}\n\nAngefangen`);
+  assert.equal(posted(host).length, 1);
+});
+
+test("without campfire-claude the field sends nothing, says why, and keeps its text", async () => {
+  const { view, cx, host } = await loadedChat();
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), SENT_MESSAGE.text);
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht gesendet: campfire-claude meldet sich nicht");
+});
+
+test("the field stands only below a conversation: not without a terminal or a helper process, nor while it loads", async () => {
+  const { view, host } = await openChat();
+  assert.equal(byId(view.render(), "campfire-field"), null, "loading");
+  await host.answer(ok(JSON.stringify(SAVED_CONVERSATION.conversation)));
+  assert.ok(byId(view.render(), "campfire-field"));
+  const none = await openChat({ labels: {} });
+  assert.equal(byId(none.view.render(), "campfire-field"), null);
+});
+
+test("a message the helper process serves to a poll that started before it took the message shows once", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  await cx.fire();
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sending, WAITING_MESSAGE.id, id))));
+  assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+});
+
+test("Enter in a field of only blanks and line breaks sends nothing and keeps the text", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  host.field.type("  \n ", cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(host.field.value(), "  \n ");
+});
+
+test("a stop campfire-claude could not carry out shows its reason above the field", async () => {
+  const live = await liveChat();
+  const { view } = live;
+  const reason = "campfire-claude kennt die laufende Antwort nicht";
+  await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, unstopped: reason } });
+  assert.equal(textOf(byId(view.render(), "campfire-field-unstopped")), `Die Antwort hält nicht an: ${reason}`);
+  await polled(live, LIVE_ANSWER.served.thinking);
+  assert.equal(byId(view.render(), "campfire-field-unstopped"), null);
+});
+
+test("when the terminal's helper process changes, the messages the old one did not take or could not send go back in the field, not to the new one", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  const failed = { id: "m-failed", text: "Nicht angekommen.", state: "failed", reason: "a hook refused it" };
+  await polled(live, { ...SENT_MESSAGES.served.stopped, live: { ...SENT_MESSAGES.served.stopped.live, messages: [failed] } }, false);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(SENT_MESSAGES.served.stopped) });
+  await settle();
+  assert.equal(host.field.value(), `${failed.text}\n\n${SENT_MESSAGE.text}`);
+  assert.equal(byId(view.render(), `campfire-message-${failed.id}`), null);
+  assert.deepEqual(posted(host).map(([path]) => path), ["/send"]);
+});
+
+test("keys herdr did not bind are named above the field until they are bound, whatever is sent meanwhile", async () => {
+  let missing = 1;
+  const live = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - missing } }, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  const unbound = "Enter, Strg+X, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 6 von 7 gebunden";
+  assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  await host.answer(ok("{}"));
+  assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
+  missing = 0;
+  host.field.type(WAITING_MESSAGE.text, cx);
+  host.field.enter(cx);
+  await settle();
+  assert.equal(byId(view.render(), "campfire-field-keys"), null);
+});
+
+test("when the terminal's helper process changes, a message the old one took stays out of the field: campfire-claude has it", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  const failed = { id: "m-failed", text: "Nicht angekommen.", state: "failed", reason: "a hook refused it" };
+  await polled(live, { ...SENT_MESSAGES.served.stopped, live: { ...SENT_MESSAGES.served.stopped.live, messages: [failed] } }, false);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const send = host.calls.find((c) => !c.done && c.url.endsWith("/send"));
+  send.done = true;
+  send.resolve({ status: 200, ok: true, url: send.url, text: async () => "{}" });
+  await settle();
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(SENT_MESSAGES.served.stopped) });
+  await settle();
+  assert.equal(host.field.value(), failed.text);
+});
+
+test("a message of the person's that starts with a slash but is no command is brought back by the up arrow", async () => {
+  const typed = { id: "u-etc", kind: "user", text: "/etc/hosts ist leer" };
+  const served = SENT_MESSAGES.served.sentSaved;
+  const { view, cx, host } = await liveChat({}, { ...served, rows: [...served.rows, typed] });
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(host.field.value(), typed.text);
+  assert.deepEqual(chat.historyOf([typed, { kind: "user", text: "/clear", command: true }]), [typed.text]);
 });

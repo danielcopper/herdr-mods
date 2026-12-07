@@ -1,8 +1,8 @@
 // Built from src/campfire/ and lib/ by `mise run build`; edit the modules there, not this file.
 
 import { View, div, image } from "gpui-kit";
-import { Scrollbar, TextView, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, focused, hc, home, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme } from "herdr";
+import { Scrollbar, TextView, Textarea, TextareaState, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
+import { agents, appHome, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme } from "herdr";
 
 // ==== src/campfire/terminals.js ====
 
@@ -19,6 +19,8 @@ export const onThisMachine = (id) => !String(id).includes("/");
 export const LABEL = "campfire";
 export const CONVERSATION_PATH = "/conversation";
 export const TOKEN_HEADER = "x-campfire-token";
+export const VERBS = { send: "send", stop: "stop", takeBack: "take-back", discard: "discard" };
+export const NO_CAPABILITIES = { verbs: [], lanes: [] };
 const HELPER_ADDRESS = /^(http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/;
 
 // A terminal of another machine is not served yet.
@@ -36,6 +38,9 @@ function conversationRequest(address, version) {
 
 const KINDS = new Set(["user", "answer", "output", "thinking"]);
 const STATES = new Set(["busy", "waiting", "idle"]);
+const isMessage = (m) =>
+  typeof m?.id === "string" && typeof m.text === "string" && (m.state === "queued" || m.state === "returned" || (m.state === "failed" && typeof m.reason === "string"));
+const words = (list) => (Array.isArray(list) ? list.filter((w) => typeof w === "string") : []);
 const isRow = (row) =>
   typeof row?.id === "string" && KINDS.has(row.kind) && typeof row.text === "string" && (row.ms === undefined || (row.kind === "thinking" && Number.isFinite(row.ms)));
 
@@ -55,21 +60,45 @@ function parseConversation(text, asked) {
   const liveRows = readRows(Array.isArray(live?.rows) ? live.rows : []);
   return {
     version,
+    capabilities: { verbs: words(answer?.capabilities?.verbs), lanes: words(answer?.capabilities?.lanes) },
     ...(Array.isArray(rows) ? readRows(rows) : {}),
-    live: { connected: live?.connected === true, state: STATES.has(live?.state) ? live.state : "idle", rows: liveRows.rows, dropped: liveRows.dropped },
+    live: {
+      connected: live?.connected === true,
+      state: STATES.has(live?.state) ? live.state : "idle",
+      answering: live?.answering === true,
+      rows: liveRows.rows,
+      dropped: liveRows.dropped,
+      messages: Array.isArray(live?.messages) ? live.messages.filter(isMessage).map(({ id, text, state, reason }) => ({ id, text, state, ...(state === "failed" ? { reason } : {}) })) : [],
+      unstopped: typeof live?.unstopped === "string" ? live.unstopped : "",
+    },
   };
 }
 
-function helperError(body) {
+function jsonOf(body) {
   try {
-    const error = JSON.parse(body)?.error;
-    return typeof error === "string" ? error.trim() : "";
+    return JSON.parse(body);
   } catch {
-    return "";
+    return null;
   }
 }
 
+function helperError(body) {
+  const error = jsonOf(body)?.error;
+  return typeof error === "string" ? error.trim() : "";
+}
+
 const helperFailure = (status, body) => helperError(body) || `der Helper-Prozess antwortete mit ${status}`;
+
+export async function tellHelper(address, verb, body) {
+  const [, origin, token] = HELPER_ADDRESS.exec(address);
+  try {
+    const response = await fetch(`${origin}/${verb}`, { method: "POST", headers: { [TOKEN_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const said = await response.text();
+    return response.ok ? { ok: true, went: jsonOf(said)?.went === true } : { ok: false, reason: helperFailure(response.status, said) };
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
+}
 
 export async function askHelper(address, version = null) {
   try {
@@ -78,6 +107,490 @@ export async function askHelper(address, version = null) {
     return response.ok ? { status: "ready", ...parseConversation(body, version) } : { status: "failed", reason: helperFailure(response.status, body) };
   } catch (e) {
     return { status: "failed", reason: e.message };
+  }
+}
+
+// ==== src/campfire/ids.js ====
+
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const freshId = (prefix) => `${prefix}${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+
+// ==== src/campfire/stopper.js ====
+
+export const STOP_CHECK_MS = 100;
+export const STOP_CHECKS = 30;
+export const STOP_REPEAT_MS = 1000;
+export const STOP_TEXT = {
+  running: `die Sitzung arbeitet nach ${(STOP_CHECKS * STOP_CHECK_MS) / 1000} s noch`,
+};
+
+const RUNNING = new Set(["working", "blocked"]);
+
+// Escape is the person's own Stop: unlike $.turn.abort it also ends a Code Mode script that outlives the turn, and the
+// dialog that script raised.
+export class Stopper {
+  constructor(chat, answering) {
+    this.chat = chat;
+    this.answering = answering;
+    this.last = null;
+  }
+
+  status() {
+    return agents().find((a) => a.address === this.chat.terminal)?.status ?? null;
+  }
+
+  reportsRunning() {
+    return RUNNING.has(this.status());
+  }
+
+  running() {
+    const status = this.status();
+    return status === null ? this.answering() : RUNNING.has(status);
+  }
+
+  async stop(cx) {
+    const terminal = this.chat.terminal;
+    if (!terminal || !onThisMachine(terminal)) return this.chat.tell(VERBS.stop, {});
+    // At an idle prompt a second Escape within about half a second opens Rewind or clears the prompt.
+    if (!this.running()) return this.answering() ? this.chat.tell(VERBS.stop, {}) : { ok: true };
+    if (this.last !== null && Date.now() - this.last < STOP_REPEAT_MS) return { ok: true };
+    const at = Date.now();
+    this.last = at;
+    const pressed = await hc(["keys", terminal, "esc"]).then((ran) => ran.code === 0, () => false);
+    if (!pressed) {
+      if (this.last === at) this.last = null;
+      return this.chat.tell(VERBS.stop, {});
+    }
+    for (let i = 0; i < STOP_CHECKS; i++) {
+      if (!this.running()) return { ok: true };
+      await cx.sleep(STOP_CHECK_MS);
+    }
+    return this.running() ? { ok: false, reason: STOP_TEXT.running } : { ok: true };
+  }
+}
+
+// ==== lib/button.js ====
+
+// A button; `primary` is the solid one. A disabled one ignores clicks.
+export function button(t, id, label, primary, action, disabled = false) {
+  return div()
+    .id(id)
+    .px(12)
+    .py(7)
+    .rounded(6)
+    .text_size(12)
+    .cursor_pointer()
+    .opacity(disabled ? 0.5 : 1)
+    .bg(primary ? t.solid : t.raised)
+    .text_color(primary ? t.solid_foreground : t.foreground)
+    .when(primary, (el) => el.font_semibold())
+    .hover((s) => s.bg(primary ? t.accent : t.hover))
+    .on_click((_e, cx) => {
+      if (!disabled) action(cx);
+    })
+    .child(label);
+}
+
+// ==== lib/enter.js ====
+
+// herdr's Enter leaves the active cursor after its own line break.
+
+export function takeBackEnter(input, before) {
+  const text = input.value();
+  const at = input.selected_range().start - 1;
+  const end = before.length - (text.length - at - 1);
+  const single = end >= at && text === `${before.slice(0, at)}\n${before.slice(end)}`;
+  input.set_value(before);
+  input.set_selected_range(single ? { start: at, end } : { start: before.length, end: before.length });
+  return single;
+}
+
+export const REBOUND = "Tasten neu gebunden – bitte Enter noch einmal";
+
+// A plain Enter, or Ctrl+Enter (secondary), gets to an input's submit only
+// where the mod's own binding of it is missing (dropped by a load of
+// keys.json, or never bound), after herdr put a line break in place of each
+// selection and told "change". set_value tells no "change": reset() follows
+// it.
+export function enterFallback(input, { rebind, enter, enterNow = null, rebound, changed = () => {} }) {
+  let before = input.value();
+  let now = before;
+  input.on("change", (e, cx) => {
+    before = now;
+    now = input.value();
+    changed(cx);
+  });
+  return {
+    reset(text) {
+      before = now = text;
+    },
+    submit(e, cx) {
+      if (e?.shift || (e?.secondary && !enterNow)) return;
+      now = before;
+      rebind(cx);
+      if (!takeBackEnter(input, before)) return rebound(cx);
+      if (e?.secondary) enterNow(cx);
+      else enter(cx);
+    },
+  };
+}
+
+// ==== src/campfire/field.js ====
+
+export const FIELD_ROWS = 8;
+export const FIELD_CONTEXT = "CampfireField";
+export const RECALL_CONTEXT = "CampfireRecall";
+export const FIELD_ACTIONS = {
+  send: "campfire_send",
+  queue: "campfire_queue",
+  queueNext: "campfire_queue_next",
+  sendNow: "campfire_send_now",
+  leave: "campfire_leave_field",
+  older: "campfire_recall_older",
+  newer: "campfire_recall_newer",
+};
+export const FIELD_KEYS = [
+  { keystroke: "enter", action: FIELD_ACTIONS.send, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "ctrl-x", action: FIELD_ACTIONS.queueNext, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "alt-enter", action: FIELD_ACTIONS.queue, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "ctrl-enter", action: FIELD_ACTIONS.sendNow, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "escape", action: FIELD_ACTIONS.leave, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "up", action: FIELD_ACTIONS.older, context: `${RECALL_CONTEXT} > Input` },
+  { keystroke: "down", action: FIELD_ACTIONS.newer, context: `${RECALL_CONTEXT} > Input` },
+];
+export const FIELD_TEXT = {
+  placeholder: "Nachricht an Claude Code",
+  send: "Senden",
+  stop: "Stop",
+  queued: "Wartet",
+  steer: "Jetzt senden",
+  takeBack: "Zurück ins Feld",
+  discard: "Verwerfen",
+  failed: (reason) => `Nicht gesendet: ${reason}`,
+  notConnected: "campfire-claude meldet sich nicht",
+  notSentNow: (reason) => `Nicht jetzt gesendet: ${reason}`,
+  notTakenOut: (reason) => `Nicht aus der Warteschlange genommen: ${reason}`,
+  went: "Schon an Claude Code gesendet.",
+  notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
+  rebound: REBOUND,
+  armed: "Strg+X: Enter reiht ein, Esc bricht ab",
+  notBound: (reason) => `Enter, Strg+X, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
+};
+export const LANES = { steer: "steer", queue: "queue" };
+
+export const historyOf = (rows) =>
+  rows.filter((row) => row.kind === "user" && !row.command && row.text.trim() !== "").map((row) => row.text)
+    .filter((text, i, all) => text !== all[i - 1]);
+
+const joined = (texts) => [...new Set(texts)].filter((text) => text.trim() !== "").join("\n\n");
+
+export class Field {
+  constructor(chat, cx) {
+    this.chat = chat;
+    this.input = TextareaState.new({ placeholder: FIELD_TEXT.placeholder });
+    this.input.set_auto_grow(1, FIELD_ROWS);
+    this.recalled = null;
+    this.outbox = [];
+    this.capabilities = NO_CAPABILITIES;
+    this.served = [];
+    this.unstopped = "";
+    this.answering = false;
+    this.stopper = new Stopper(chat, () => this.answering);
+    this.gone = new Set();
+    this.returning = new Set();
+    this.reclaimed = new Set();
+    this.problem = "";
+    this.keysProblem = "";
+    this.armed = false;
+    this.enter = enterFallback(this.input, {
+      rebind: (cx) => this.bindKeys(cx),
+      enter: (cx) => this.pressed(FIELD_ACTIONS.send, cx),
+      enterNow: (cx) => this.pressed(FIELD_ACTIONS.sendNow, cx),
+      rebound: (cx) => {
+        this.problem = FIELD_TEXT.rebound;
+        cx.notify();
+      },
+      changed: (cx) => this.edited(cx),
+    });
+    this.input.on("submit", (e, cx) => this.enter.submit(e, cx));
+    this.input.on("blur", (_e, cx) => this.otherKey(cx));
+    this.bindKeys(cx);
+  }
+
+  bindKeys(cx) {
+    try {
+      const count = cx.bind_keys(FIELD_KEYS);
+      this.keysProblem = count === FIELD_KEYS.length ? "" : FIELD_TEXT.notBound(`${count} von ${FIELD_KEYS.length} gebunden`);
+    } catch (e) {
+      this.keysProblem = FIELD_TEXT.notBound(String(e?.message ?? e));
+    }
+  }
+
+  pressed(action, cx) {
+    const armed = this.armed;
+    this.armed = false;
+    if (armed) cx.notify();
+    const run = {
+      [FIELD_ACTIONS.send]: () => this.send(armed ? LANES.queue : LANES.steer, cx),
+      [FIELD_ACTIONS.queue]: () => this.send(LANES.queue, cx),
+      [FIELD_ACTIONS.queueNext]: () => this.cutOrArm(cx),
+      [FIELD_ACTIONS.sendNow]: () => this.sendNow(cx),
+      [FIELD_ACTIONS.leave]: () => armed || this.chat.leaveField(cx),
+      [FIELD_ACTIONS.older]: () => this.recall(true, cx),
+      [FIELD_ACTIONS.newer]: () => this.recall(false, cx),
+    };
+    run[action]();
+  }
+
+  // Bound alone, not as gpui's two-key Ctrl+X Enter, which gpui drops after one second.
+  cutOrArm(cx) {
+    const { start, end } = this.input.selected_range();
+    if (start === end) {
+      if (!this.offersLane(LANES.queue)) return;
+      this.armed = true;
+      return cx.notify();
+    }
+    cx.write_to_clipboard(this.input.value().slice(start, end));
+    // replace() empties every cursor's selection; set_selected_range keeps only the one copied.
+    this.input.set_selected_range({ start, end });
+    this.input.replace("");
+  }
+
+  otherKey(cx) {
+    if (!this.armed) return;
+    this.armed = false;
+    cx.notify();
+  }
+
+  setText(text) {
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.enter.reset(text);
+  }
+
+  putBack(texts) {
+    this.recalled = null;
+    this.setText(joined([...texts, this.input.value()]));
+  }
+
+  edited(cx) {
+    if (this.recalled && this.input.value() !== this.recalled.text) this.recalled = null;
+    cx.notify();
+  }
+
+  recalling() {
+    const text = this.input.value();
+    return text === "" || (this.recalled !== null && text === this.recalled.text);
+  }
+
+  recall(older, cx) {
+    const history = historyOf(this.chat.rows);
+    const at = (this.recalled?.at ?? -1) + (older ? 1 : -1);
+    if (at >= history.length) return;
+    if (at < 0) {
+      this.recalled = null;
+      this.setText("");
+    } else {
+      this.recalled = { at, text: history[history.length - 1 - at] };
+      this.setText(this.recalled.text);
+    }
+    cx.notify();
+  }
+
+  taken(cx, more = false) {
+    const text = this.input.value();
+    if (text.trim() === "" && !more) return null;
+    if (!this.chat.canSend()) {
+      this.problem = FIELD_TEXT.failed(FIELD_TEXT.notConnected);
+      cx.notify();
+      return null;
+    }
+    this.recalled = null;
+    this.setText("");
+    return text;
+  }
+
+  offers(verb) {
+    return this.capabilities.verbs.includes(verb);
+  }
+
+  offersLane(lane) {
+    return this.offers(VERBS.send) && this.capabilities.lanes.includes(lane);
+  }
+
+  send(lane, cx) {
+    if (!this.offersLane(lane)) return;
+    const text = this.taken(cx);
+    if (text !== null) this.post({ id: freshId("m"), text }, lane, cx);
+  }
+
+  canSendNow() {
+    return this.offers(VERBS.stop) && this.offersLane(LANES.queue);
+  }
+
+  sendNow(cx) {
+    if (!this.canSendNow()) return;
+    const queued = this.offers(VERBS.discard) ? this.shownAbove().filter((m) => m.state === "queued") : [];
+    const text = this.taken(cx, queued.length > 0);
+    if (text === null) return;
+    const stopping = this.answering || this.stopper.reportsRunning();
+    cx.spawn(async (cx) => {
+      const texts = [];
+      let problem = "";
+      const answers = await Promise.all(queued.map((m) => this.chat.tell(VERBS.discard, { id: m.id })));
+      queued.forEach((m, i) => {
+        const told = answers[i];
+        if (!told.ok) problem = FIELD_TEXT.notTakenOut(told.reason);
+        else if (!told.went) {
+          this.gone.add(m.id);
+          texts.push(m.text);
+        }
+      });
+      const stop = stopping ? await this.stopper.stop(cx) : { ok: true };
+      if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
+      const together = joined([...texts, text]);
+      if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
+      if (problem) this.problem = problem;
+      if (!together) this.chat.told(cx);
+    });
+  }
+
+  post({ id, text }, lane, cx) {
+    this.problem = "";
+    const sending = { id, text, state: "sending", acked: false };
+    this.outbox = [...this.outbox.filter((m) => m.id !== id), sending];
+    this.chat.sent(cx);
+    cx.spawn(async (cx) => {
+      const told = await this.chat.tell(VERBS.send, { id, text, lane });
+      if (told.ok) sending.acked = true;
+      else if (this.served.some((m) => m.id === id)) {
+        this.outbox = this.outbox.filter((m) => m !== sending);
+        this.problem = FIELD_TEXT.notSentNow(told.reason);
+      } else Object.assign(sending, { state: "failed", reason: told.reason });
+      this.chat.told(cx);
+    });
+  }
+
+  takeOut(m, verb, cx) {
+    const back = verb === VERBS.takeBack;
+    if (m.local) {
+      this.outbox = this.outbox.filter((o) => o.id !== m.id);
+      if (back) this.putBack([m.text]);
+      return cx.notify();
+    }
+    cx.spawn(async (cx) => {
+      const told = await this.chat.tell(verb, { id: m.id });
+      if (!told.ok) this.problem = FIELD_TEXT.notTakenOut(told.reason);
+      else if (told.went) this.problem = FIELD_TEXT.went;
+      else {
+        this.gone.add(m.id);
+        this.outbox = this.outbox.filter((o) => o.id !== m.id);
+        if (back) this.putBack([m.text]);
+        this.problem = "";
+      }
+      this.chat.told(cx);
+    });
+  }
+
+  stop(cx) {
+    cx.spawn(async (cx) => {
+      const told = await this.stopper.stop(cx);
+      this.problem = told.ok ? "" : FIELD_TEXT.notStopped(told.reason);
+      this.chat.told(cx);
+    });
+  }
+
+  update(live, cx, capabilities = this.capabilities) {
+    this.capabilities = capabilities;
+    this.unstopped = live.unstopped;
+    this.answering = live.connected && live.answering;
+    const messages = live.messages;
+    this.served = messages;
+    const ids = new Set(messages.map((m) => m.id));
+    for (const id of this.gone) if (!ids.has(id)) this.gone.delete(id);
+    const returned = messages.filter((m) => m.state === "returned" && !this.returning.has(m.id));
+    if (!returned.length) return;
+    for (const m of returned) this.returning.add(m.id);
+    this.putBack(returned.filter((m) => !this.reclaimed.has(m.id)).map((m) => m.text));
+    if (!this.offers(VERBS.takeBack)) return;
+    cx.spawn(async (cx) => {
+      await Promise.all(returned.map((m) => this.chat.tell(VERBS.takeBack, { id: m.id })));
+      this.chat.told(cx);
+    });
+  }
+
+  // The sent messages the helper process has taken: a poll that starts after it took them serves them.
+  acked() {
+    return new Set(this.outbox.filter((m) => m.acked).map((m) => m.id));
+  }
+
+  settled(ids) {
+    if (ids.size) this.outbox = this.outbox.filter((m) => !ids.has(m.id));
+  }
+
+  // Not sent again: the next helper process may serve another conversation (/clear, /resume).
+  reclaim() {
+    const lost = [
+      ...this.served.filter((m) => m.state === "failed"),
+      ...this.outbox.filter((m) => m.state === "failed" || !m.acked),
+    ];
+    this.outbox = [];
+    for (const m of lost) this.reclaimed.add(m.id);
+    if (lost.length) this.putBack(lost.map((m) => m.text));
+  }
+
+  rowsBeside(ids) {
+    return this.outbox.filter((m) => m.state === "sending" && !ids.has(m.id)).map(({ id, text }) => ({ id, kind: "user", text }));
+  }
+
+  shownAbove() {
+    const shown = this.served.filter((m) => (m.state === "queued" || m.state === "failed") && !this.gone.has(m.id));
+    const ids = new Set(this.served.map((m) => m.id));
+    return [...shown, ...this.outbox.filter((m) => m.state === "failed" && !ids.has(m.id)).map((m) => ({ ...m, local: true }))];
+  }
+
+  message(m, t) {
+    const id = `campfire-message-${m.id}`;
+    const buttons = [
+      this.offersLane(LANES.steer) && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
+      (m.local || this.offers(VERBS.takeBack)) && button(t, `${id}-take-back`, FIELD_TEXT.takeBack, false, (cx) => this.takeOut(m, VERBS.takeBack, cx)),
+      (m.local || this.offers(VERBS.discard)) && button(t, `${id}-discard`, FIELD_TEXT.discard, false, (cx) => this.takeOut(m, VERBS.discard, cx)),
+    ].filter(Boolean);
+    return h_flex().id(id).w_full().gap(10).items_center().px(10).py(6).rounded(8).bg(t.raised)
+      .child(div().flex_none().text_size(12).text_color(t.muted).child(m.state === "queued" ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? "")))
+      .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).truncate().child(m.text.split("\n")[0]))
+      .children(buttons.map((b) => b.flex_none()));
+  }
+
+  draw(t, column, padding) {
+    const above = this.shownAbove();
+    const problems = [
+      ["campfire-field-problem", this.problem],
+      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped)],
+      ["campfire-field-keys", this.keysProblem],
+      ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
+    ].filter(([, text]) => text);
+    const sends = this.offers(VERBS.send);
+    const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
+    const control = stops
+      ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
+      : sends && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
+    const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
+      .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
+      .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {
+        cx.stop_propagation();
+        this.pressed(action, cx);
+      }), el))
+      // A key a binding takes reaches neither: the field's own (Backspace, arrows) end the Ctrl+X at their release.
+      .on_key_down((e, cx) => e.key !== "enter" && this.otherKey(cx))
+      .on_key_up((e, cx) => e.key !== "x" && this.otherKey(cx))
+      .child(Textarea.new(this.input).flex_1().text_size(13.5).text_color(t.foreground));
+    const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
+    return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
+      .child(v_flex().w_full().max_w(column).gap(8)
+        .children(above.map((m) => this.message(m, t)))
+        .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
+        .child(row));
   }
 }
 
@@ -338,9 +851,6 @@ async function labelFailure(terminal, labels) {
   return ran.code === 0 ? "" : firstLine(ran.stderr || ran.stdout) || `hc label endete mit ${ran.code}`;
 }
 
-const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const freshId = () => `s${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
-
 export class PairKeeper {
   constructor(terminal, startOf) {
     this.terminal = terminal;
@@ -380,7 +890,7 @@ export class PairKeeper {
       let apart = false;
       try {
         const done = await editTidied((doc) => {
-          const made = pairIn(doc, this.terminal, view, freshId());
+          const made = pairIn(doc, this.terminal, view, freshId("s"));
           pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
           apart = apartIn(doc, this.terminal);
           return (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;
@@ -1012,6 +1522,30 @@ export function chatSettings(read, name) {
 
 export const unzoomed = (px) => px / (Number(settings()?.zoom) || 1);
 
+// ==== lib/spans.js ====
+
+export function spanStarts(lengths, gap, pad = 0) {
+  const starts = [];
+  let at = pad;
+  for (const length of lengths) {
+    starts.push(at);
+    at += length + gap;
+  }
+  return { starts, content: lengths.length ? at - gap : pad };
+}
+
+// herdr runs a scroll_to_item at its next frame: until the handle has moved from
+// where it stood (`from`), the list stands where that scroll goes (`to`).
+export function reveal(s, from, to) {
+  s.revealed = from === to ? null : { from, to };
+}
+
+export function scrolledOffset(s, offset) {
+  if (s.revealed?.from === offset) return s.revealed.to;
+  s.revealed = null;
+  return offset;
+}
+
 // ==== src/campfire/main.js ====
 
 export const COLUMN = 760;
@@ -1042,7 +1576,8 @@ export const NOTICES = {
   ...PAIR_NOTICES,
 };
 
-const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
+const NO_LIVE = { connected: false, state: "idle", answering: false, rows: [], dropped: 0, messages: [], unstopped: "" };
+const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {
   if (code < 0x80) return 1;
@@ -1094,8 +1629,47 @@ export default class Campfire extends View {
     this.follow = true;
     this.lastOffset = 0;
     this.scroll = VirtualListScrollHandle.new();
+    this.sizes = [];
+    this.revealed = null;
+    this.listFocus = cx.focus_handle();
+    this.field = new Field(this, cx);
+    this.cx = cx;
+    this.here = false;
+    this.fieldDue = false;
+    this.followCommands(cx);
     cx.timer.every(WATCH_MS, (cx) => this.watch(cx));
     this.watch(cx);
+  }
+
+  // herdr hands "focus" on a pane.go onto the chat's pane and when a popup over it closes.
+  followCommands(cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        let command;
+        try {
+          command = await nextCommand();
+        } catch {
+          return;
+        }
+        if (command === "focus" && this.status === "ready") this.field.input.focus();
+        cx.notify();
+      }
+    });
+  }
+
+  // herdr tells a mod pane nothing when pane.focus or a click on its tab focuses it (window.rs, v0.1.20); focused() is live.
+  followKeyboard() {
+    const here = Boolean(this.pair.pane) && focused()?.pane === this.pair.pane;
+    if (here !== this.here) this.fieldDue = here;
+    this.here = here;
+    if (!this.fieldDue || this.status !== "ready") return;
+    this.fieldDue = false;
+    this.cx.timer.after(0, () => this.field.input.focus());
+  }
+
+  // herdr draws no hidden pair member and no pane of a tab not shown, so leaving the screen shows only here.
+  noticeAway() {
+    if (this.here && focused()?.pane !== this.pair.pane) this.here = false;
   }
 
   swapOnce(given, cx) {
@@ -1112,6 +1686,7 @@ export default class Campfire extends View {
   }
 
   watch(cx) {
+    this.noticeAway();
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;
@@ -1149,12 +1724,16 @@ export default class Campfire extends View {
     const started = Date.now();
     if (this.polling && started - this.polling < FETCH_TIMEOUT_MS) return;
     this.polling = started;
+    const acked = this.field.acked();
     cx.spawn(async (cx) => {
       const next = await askHelper(address, this.version);
       if (this.polling !== started) return;
       this.polling = 0;
       if (this.address !== address) return;
-      if (next.status === "ready") this.update(next, cx);
+      if (next.status === "ready") {
+        this.field.settled(acked);
+        this.update(next, cx, acked.size > 0);
+      }
       else this.lost(next.reason, cx);
       this.pollSoon(address, cx);
     });
@@ -1176,14 +1755,16 @@ export default class Campfire extends View {
     });
   }
 
-  show({ status, rows = [], dropped = 0, reason = "", version = null, live = NO_LIVE }, cx) {
+  show({ status, rows = [], dropped = 0, reason = "", version = null, capabilities = NO_CAPABILITIES, live = NO_LIVE }, cx) {
     this.status = status;
     this.reason = reason;
     this.unreachable = "";
     this.saved = rows;
     this.savedDropped = dropped;
     this.version = version;
+    this.field.reclaim();
     this.live = live;
+    this.field.update(live, cx, capabilities);
     this.polling = 0;
     this.flipped = new Set();
     this.heights = {};
@@ -1197,8 +1778,9 @@ export default class Campfire extends View {
     cx.notify();
   }
 
-  update({ rows, dropped, version, live }, cx) {
-    if (!rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
+  update({ rows, dropped, version, capabilities, live }, cx, settled = false) {
+    this.field.update(live, cx, capabilities);
+    if (!settled && !rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
     this.unreachable = "";
     if (rows) {
       this.saved = rows;
@@ -1214,6 +1796,7 @@ export default class Campfire extends View {
   lost(reason, cx) {
     this.unreachable = reason;
     this.live = { ...NO_LIVE, connected: this.live.connected };
+    this.field.update(this.live, cx);
     this.takeRows();
     cx.notify();
   }
@@ -1226,7 +1809,8 @@ export default class Campfire extends View {
   // answer once saved) keeps that one's height.
   takeRows() {
     const before = this.rows;
-    const all = [...this.saved, ...this.live.rows];
+    const served = [...this.saved, ...this.live.rows];
+    const all = [...served, ...this.field.rowsBeside(new Set([...served, ...this.live.messages].map((r) => r.id)))];
     this.rows = this.chosen.thinking === "hidden" ? all.filter((row) => row.kind !== "thinking") : all;
     this.late = new Set(this.rows.filter(parsesLate).map((row) => row.id));
     const ids = new Set(this.rows.map((row) => row.id));
@@ -1271,8 +1855,71 @@ export default class Campfire extends View {
     return this.status === "ready" && this.live.connected && this.live.state === "busy";
   }
 
-  trackFollow() {
+  canSend() {
+    return this.status === "ready" && this.live.connected;
+  }
+
+  tell(verb, body) {
+    return this.address ? tellHelper(this.address, verb, body) : Promise.resolve({ ok: false, reason: NOTICES.noHelper });
+  }
+
+  sent(cx) {
+    this.takeRows();
+    this.follow = true;
+    this.revealed = null;
+    this.scroll.scroll_to_bottom();
+    cx.notify();
+  }
+
+  told(cx) {
+    this.takeRows();
+    this.poll(this.address, cx);
+    cx.notify();
+  }
+
+  leaveField(cx) {
+    this.listFocus.focus();
+    cx.notify();
+  }
+
+  itemAt(starts, y) {
+    const found = starts.findIndex((top, i) => top + this.sizes[i] > y);
+    const index = found < 0 ? Math.max(0, starts.length - 1) : found;
+    return { index, top: starts[index] ?? 0 };
+  }
+
+  // herdr's list scrolls to an item, not by pixels: each key but End brings an item's top to the top.
+  listKey(e, cx) {
+    const mod = e.modifiers ?? {};
+    if (!LIST_KEYS.has(e.key) || mod.control || mod.alt || mod.platform || mod.shift || !this.sizes.length) return;
+    cx.stop_propagation();
     const at = this.scroll.offset().y;
+    if (e.key === "end") {
+      this.follow = true;
+      this.revealed = null;
+      this.scroll.scroll_to_bottom();
+      return cx.notify();
+    }
+    const { starts } = spanStarts(this.sizes, 0);
+    const here = this.itemAt(starts, at);
+    const page = this.scroll.viewport_size().height;
+    let index;
+    if (e.key === "home") index = 0;
+    else if (e.key === "up") index = here.top < at ? here.index : here.index - 1;
+    else if (e.key === "down") index = here.index + 1;
+    else if (e.key === "pageup") index = this.itemAt(starts, Math.max(0, at - page)).index;
+    else index = this.itemAt(starts, at + page).index;
+    index = Math.max(0, Math.min(index, this.sizes.length - 1));
+    if (starts[index] < at) {
+      this.follow = false;
+      reveal(this, at, starts[index]);
+    }
+    this.scroll.scroll_to_item(index, "top");
+    cx.notify();
+  }
+
+  trackFollow() {
+    const at = scrolledOffset(this, this.scroll.offset().y);
     if (at + this.scroll.viewport_size().height >= this.scroll.content_size().height - 2) this.follow = true;
     else if (at < this.lastOffset - 4) this.follow = false;
     this.lastOffset = at;
@@ -1359,7 +2006,9 @@ export default class Campfire extends View {
     const items = rows.map((row) => this.placed(row, keys.get(row)));
     if (this.working()) items.push({ row: { id: WORKING_ID }, size: WORKING_HEIGHT + ROW_GAP });
     items.push({ row: { id: END_ID }, size: 0 });
+    this.sizes = items.map((item) => item.size);
     let body = v_flex().id("campfire-list").relative().flex_1().min_h(0).w_full()
+      .track_focus(this.listFocus).on_key_down((e, cx) => this.listKey(e, cx))
       .when(!ready, (el) => el.invisible())
       .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item, t)))
         .track_scroll(this.scroll).on_item_click((id, cx) => this.toggle(id, cx)).size_full())
@@ -1394,6 +2043,7 @@ export default class Campfire extends View {
 
   render() {
     if (this.overlay) return div();
+    this.followKeyboard();
     const t = theme();
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
@@ -1404,6 +2054,7 @@ export default class Campfire extends View {
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
-      .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)));
+      .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
+      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING)));
   }
 }

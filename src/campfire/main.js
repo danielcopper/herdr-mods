@@ -1,7 +1,8 @@
 import { View, div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, checking, closeOverlay, focused, home, notify, props, readTextFile, terminals, theme } from "herdr";
-import { askHelper, helperAddress } from "./conversation.js";
+import { appHome, checking, closeOverlay, focused, home, nextCommand, notify, props, readTextFile, terminals, theme } from "herdr";
+import { NO_CAPABILITIES, askHelper, helperAddress, tellHelper } from "./conversation.js";
+import { Field } from "./field.js";
 import { PAIR_NOTICES, PAIR_WAIT_MS, PairKeeper } from "./keeper.js";
 import { SWAP_NOTICES, swapPair } from "./swap.js";
 import { WORKING_HEIGHT, drawRow, drawWorking, hasText, shownText } from "./rows.js";
@@ -9,8 +10,11 @@ import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
 import { firstLine } from "../../lib/text.js";
+import { reveal, scrolledOffset, spanStarts } from "../../lib/spans.js";
 export * from "./keeper.js";
 export * from "./swap.js";
+export * from "./field.js";
+export * from "./stopper.js";
 
 export const COLUMN = 760;
 export const LIST_PADDING = 24;
@@ -40,7 +44,8 @@ export const NOTICES = {
   ...PAIR_NOTICES,
 };
 
-const NO_LIVE = { connected: false, state: "idle", rows: [], dropped: 0 };
+const NO_LIVE = { connected: false, state: "idle", answering: false, rows: [], dropped: 0, messages: [], unstopped: "" };
+const LIST_KEYS = new Set(["up", "down", "pageup", "pagedown", "home", "end"]);
 
 function utf8Length(code) {
   if (code < 0x80) return 1;
@@ -92,8 +97,47 @@ export default class Campfire extends View {
     this.follow = true;
     this.lastOffset = 0;
     this.scroll = VirtualListScrollHandle.new();
+    this.sizes = [];
+    this.revealed = null;
+    this.listFocus = cx.focus_handle();
+    this.field = new Field(this, cx);
+    this.cx = cx;
+    this.here = false;
+    this.fieldDue = false;
+    this.followCommands(cx);
     cx.timer.every(WATCH_MS, (cx) => this.watch(cx));
     this.watch(cx);
+  }
+
+  // herdr hands "focus" on a pane.go onto the chat's pane and when a popup over it closes.
+  followCommands(cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        let command;
+        try {
+          command = await nextCommand();
+        } catch {
+          return;
+        }
+        if (command === "focus" && this.status === "ready") this.field.input.focus();
+        cx.notify();
+      }
+    });
+  }
+
+  // herdr tells a mod pane nothing when pane.focus or a click on its tab focuses it (window.rs, v0.1.20); focused() is live.
+  followKeyboard() {
+    const here = Boolean(this.pair.pane) && focused()?.pane === this.pair.pane;
+    if (here !== this.here) this.fieldDue = here;
+    this.here = here;
+    if (!this.fieldDue || this.status !== "ready") return;
+    this.fieldDue = false;
+    this.cx.timer.after(0, () => this.field.input.focus());
+  }
+
+  // herdr draws no hidden pair member and no pane of a tab not shown, so leaving the screen shows only here.
+  noticeAway() {
+    if (this.here && focused()?.pane !== this.pair.pane) this.here = false;
   }
 
   swapOnce(given, cx) {
@@ -110,6 +154,7 @@ export default class Campfire extends View {
   }
 
   watch(cx) {
+    this.noticeAway();
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;
@@ -147,12 +192,16 @@ export default class Campfire extends View {
     const started = Date.now();
     if (this.polling && started - this.polling < FETCH_TIMEOUT_MS) return;
     this.polling = started;
+    const acked = this.field.acked();
     cx.spawn(async (cx) => {
       const next = await askHelper(address, this.version);
       if (this.polling !== started) return;
       this.polling = 0;
       if (this.address !== address) return;
-      if (next.status === "ready") this.update(next, cx);
+      if (next.status === "ready") {
+        this.field.settled(acked);
+        this.update(next, cx, acked.size > 0);
+      }
       else this.lost(next.reason, cx);
       this.pollSoon(address, cx);
     });
@@ -174,14 +223,16 @@ export default class Campfire extends View {
     });
   }
 
-  show({ status, rows = [], dropped = 0, reason = "", version = null, live = NO_LIVE }, cx) {
+  show({ status, rows = [], dropped = 0, reason = "", version = null, capabilities = NO_CAPABILITIES, live = NO_LIVE }, cx) {
     this.status = status;
     this.reason = reason;
     this.unreachable = "";
     this.saved = rows;
     this.savedDropped = dropped;
     this.version = version;
+    this.field.reclaim();
     this.live = live;
+    this.field.update(live, cx, capabilities);
     this.polling = 0;
     this.flipped = new Set();
     this.heights = {};
@@ -195,8 +246,9 @@ export default class Campfire extends View {
     cx.notify();
   }
 
-  update({ rows, dropped, version, live }, cx) {
-    if (!rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
+  update({ rows, dropped, version, capabilities, live }, cx, settled = false) {
+    this.field.update(live, cx, capabilities);
+    if (!settled && !rows && !this.unreachable && version === this.version && JSON.stringify(live) === JSON.stringify(this.live)) return;
     this.unreachable = "";
     if (rows) {
       this.saved = rows;
@@ -212,6 +264,7 @@ export default class Campfire extends View {
   lost(reason, cx) {
     this.unreachable = reason;
     this.live = { ...NO_LIVE, connected: this.live.connected };
+    this.field.update(this.live, cx);
     this.takeRows();
     cx.notify();
   }
@@ -224,7 +277,8 @@ export default class Campfire extends View {
   // answer once saved) keeps that one's height.
   takeRows() {
     const before = this.rows;
-    const all = [...this.saved, ...this.live.rows];
+    const served = [...this.saved, ...this.live.rows];
+    const all = [...served, ...this.field.rowsBeside(new Set([...served, ...this.live.messages].map((r) => r.id)))];
     this.rows = this.chosen.thinking === "hidden" ? all.filter((row) => row.kind !== "thinking") : all;
     this.late = new Set(this.rows.filter(parsesLate).map((row) => row.id));
     const ids = new Set(this.rows.map((row) => row.id));
@@ -269,8 +323,71 @@ export default class Campfire extends View {
     return this.status === "ready" && this.live.connected && this.live.state === "busy";
   }
 
-  trackFollow() {
+  canSend() {
+    return this.status === "ready" && this.live.connected;
+  }
+
+  tell(verb, body) {
+    return this.address ? tellHelper(this.address, verb, body) : Promise.resolve({ ok: false, reason: NOTICES.noHelper });
+  }
+
+  sent(cx) {
+    this.takeRows();
+    this.follow = true;
+    this.revealed = null;
+    this.scroll.scroll_to_bottom();
+    cx.notify();
+  }
+
+  told(cx) {
+    this.takeRows();
+    this.poll(this.address, cx);
+    cx.notify();
+  }
+
+  leaveField(cx) {
+    this.listFocus.focus();
+    cx.notify();
+  }
+
+  itemAt(starts, y) {
+    const found = starts.findIndex((top, i) => top + this.sizes[i] > y);
+    const index = found < 0 ? Math.max(0, starts.length - 1) : found;
+    return { index, top: starts[index] ?? 0 };
+  }
+
+  // herdr's list scrolls to an item, not by pixels: each key but End brings an item's top to the top.
+  listKey(e, cx) {
+    const mod = e.modifiers ?? {};
+    if (!LIST_KEYS.has(e.key) || mod.control || mod.alt || mod.platform || mod.shift || !this.sizes.length) return;
+    cx.stop_propagation();
     const at = this.scroll.offset().y;
+    if (e.key === "end") {
+      this.follow = true;
+      this.revealed = null;
+      this.scroll.scroll_to_bottom();
+      return cx.notify();
+    }
+    const { starts } = spanStarts(this.sizes, 0);
+    const here = this.itemAt(starts, at);
+    const page = this.scroll.viewport_size().height;
+    let index;
+    if (e.key === "home") index = 0;
+    else if (e.key === "up") index = here.top < at ? here.index : here.index - 1;
+    else if (e.key === "down") index = here.index + 1;
+    else if (e.key === "pageup") index = this.itemAt(starts, Math.max(0, at - page)).index;
+    else index = this.itemAt(starts, at + page).index;
+    index = Math.max(0, Math.min(index, this.sizes.length - 1));
+    if (starts[index] < at) {
+      this.follow = false;
+      reveal(this, at, starts[index]);
+    }
+    this.scroll.scroll_to_item(index, "top");
+    cx.notify();
+  }
+
+  trackFollow() {
+    const at = scrolledOffset(this, this.scroll.offset().y);
     if (at + this.scroll.viewport_size().height >= this.scroll.content_size().height - 2) this.follow = true;
     else if (at < this.lastOffset - 4) this.follow = false;
     this.lastOffset = at;
@@ -357,7 +474,9 @@ export default class Campfire extends View {
     const items = rows.map((row) => this.placed(row, keys.get(row)));
     if (this.working()) items.push({ row: { id: WORKING_ID }, size: WORKING_HEIGHT + ROW_GAP });
     items.push({ row: { id: END_ID }, size: 0 });
+    this.sizes = items.map((item) => item.size);
     let body = v_flex().id("campfire-list").relative().flex_1().min_h(0).w_full()
+      .track_focus(this.listFocus).on_key_down((e, cx) => this.listKey(e, cx))
       .when(!ready, (el) => el.invisible())
       .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item, t)))
         .track_scroll(this.scroll).on_item_click((id, cx) => this.toggle(id, cx)).size_full())
@@ -392,6 +511,7 @@ export default class Campfire extends View {
 
   render() {
     if (this.overlay) return div();
+    this.followKeyboard();
     const t = theme();
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
@@ -402,6 +522,7 @@ export default class Campfire extends View {
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
-      .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)));
+      .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
+      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING)));
   }
 }

@@ -24,12 +24,13 @@ import { moveCardTo, unclearMoveLines } from "../../actions/move.js";
 import { tellOutcomes } from "../../actions/write.js";
 import { unclearAssignLines } from "../../actions/assign.js";
 import {
-  CARD_EDGE, button, cardEdge, cardEnd, cardFoot, cardHead, cardMeta, chip, columnHead, footLines, groupHead, inPlace, labelChip, loadingLine, selectedLook, showsMeta, shownOf,
+  CARD_EDGE, cardEdge, cardEnd, cardFoot, cardHead, cardMeta, chip, columnHead, footLines, groupHead, inPlace, labelChip, loadingLine, selectedLook, showsMeta, shownOf,
   spinner, statusPill, typeChip, typeLine,
 } from "../helpers.js";
+import { button } from "../../../../lib/button.js";
 import { unzoomed } from "../../../../lib/zoom.js";
 import { NOTE_TONES, dropBg, toneColor } from "../tones.js";
-import { spanStarts } from "../../scroll.js";
+import { spanStarts } from "../../../../lib/spans.js";
 import { bandState, inBand, leftBand, placeBand, readsScroll, revealCard, revealTop, scrollOf } from "../band.js";
 import { navigate } from "../../select.js";
 

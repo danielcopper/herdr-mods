@@ -60,32 +60,40 @@ credentials.
 
 - **campfire** reads herdr's terminal labels and asks, with herdr's `fetch`, the helper process the label `campfire` on
   its terminal names: it takes the label only in the form `http://127.0.0.1:<port>#<token>`, asks only
-  `http://127.0.0.1:<port>/conversation` (with `?version=<n>`), and sends the token in the request header
-  `x-campfire-token`; a terminal of another machine it leaves alone. It reads only its own settings file
-  (`campfire/settings.json` in herdr's configuration folder), writes no files and keeps nothing. It runs `sh`, which
-  pipes two lines into `hc connect`, to read herdr's layout document (`doc.get`) and to write it back (`doc.set`) with
-  only these changes: a terminal and its chat put into a row of their own, the `hidden` flag set on one of a pair's two,
-  or taken off a chat left hidden outside a pair or a terminal so left that carries the label `campfire.paired` or is
-  its own; and `hc label` to write the labels `campfire.chat` and `campfire.paired` on its terminal, or clear
-  `campfire.chat`. It runs herdr's `pane.focus` on the pane a pair shows, `pane.split` from a copy opened as an overlay
-  (a chat beside a terminal whose label names a helper process), and `pane.close` on its own pane once its terminal's
-  pane is gone and on a chat left hidden whose terminal is in no tab. An answer is drawn by herdr's TextView without its
-  images, which are never loaded, as lasso draws a description.
+  `http://127.0.0.1:<port>/conversation` (with `?version=<n>`), sends the messages typed into its text field, a stop,
+  and the taking back or discarding of a held message with `POST` to `/send`, `/stop`, `/take-back` and `/discard`
+  there, and sends the token in the request header `x-campfire-token`; a terminal of another machine it leaves alone. It
+  reads only its own settings file (`campfire/settings.json` in herdr's configuration folder), writes no files and keeps
+  nothing; it writes the clipboard only with the text Ctrl+X cuts in its text field. It runs `sh`, which pipes two lines
+  into `hc connect`, to read herdr's layout document (`doc.get`) and to write it back (`doc.set`) with only these
+  changes: a terminal and its chat put into a row of their own, the `hidden` flag set on one of a pair's two, or taken
+  off a chat left hidden outside a pair or a terminal so left that carries the label `campfire.paired` or is its own;
+  and `hc label` to write the labels `campfire.chat` and `campfire.paired` on its terminal, or clear `campfire.chat`;
+  and `hc keys <terminal> esc` to press Escape in its own terminal for "Stop", only while herdr reports that terminal
+  working or waiting on the person, or, where herdr lists no agent for it, while the helper process says an answer runs;
+  at most one Escape a second. It runs herdr's `pane.focus` on the pane a pair shows, `pane.split` from a copy opened as
+  an overlay (a chat beside a terminal whose label names a helper process), and `pane.close` on its own pane once its
+  terminal's pane is gone and on a chat left hidden whose terminal is in no tab. An answer is drawn by herdr's TextView
+  without its images, which are never loaded, as lasso draws a description.
 - **campfire-claude** starts, with each interactive Claude Code session in a herdr terminal, its helper process
-  (`node`), with the session's environment, and a new one, the old one stopped, for the new conversation after `/clear`,
-  `/resume`, a branch or a restart inside the process, never after a compaction; the session's end (`/exit` too) stops
-  it. With the session's start it also opens the chat beside the terminal, unless the terminal's label `campfire.chat`
-  names one: `hc get` reads the label, `herdr-app ls` finds the terminal's pane, `herdr-app do pane.split` opens
-  campfire there with the terminal's address in its props, and `hc label` names the chat's pane; when the session ends
-  but for `/clear`, `/resume` and the reason `other` (a restart inside the process, or a SIGINT, SIGTERM or SIGHUP),
-  `herdr-app do pane.close` closes the pane that label names, whatever it holds, and `hc label` clears the label, also
-  where herdr no longer has that pane. Outside a herdr terminal, or in a run with nobody at the prompt (`claude -p`), it
-  starts nothing. Once the helper names its address on its standard output, campfire-claude reports to it what the
-  session writes as it comes (the text and thinking of the main conversation's answers, where a tool call starts and a
-  model response stops, and where a turn begins and ends, and the session's state, never a tool's input or output, nor
-  anything of a sub-agent), with `POST http://127.0.0.1:<port>/live` and the token in `x-campfire-token`: the one
-  network host it declares. While its reports fail, it sends the session's state again every 5 seconds, one request at a
-  time, until one gets through.
+  (`node`), with the session's environment, and a new one, the old one stopped, after `/clear`, `/resume`, a branch
+  (each a new conversation) or a restart inside the process, never after a compaction; the session's end (`/exit` too)
+  stops it. With the session's start it also opens the chat beside the terminal, unless the terminal's label
+  `campfire.chat` names one: `hc get` reads the label, `herdr-app ls` finds the terminal's pane,
+  `herdr-app do pane.split` opens campfire there with the terminal's address in its props, and `hc label` names the
+  chat's pane; when the session ends but for `/clear`, `/resume` and the reason `other` (a restart inside the process,
+  or a SIGINT, SIGTERM or SIGHUP), `herdr-app do pane.close` closes the pane that label names, whatever it holds, and
+  `hc label` clears the label, also where herdr no longer has that pane. Outside a herdr terminal, or in a run with
+  nobody at the prompt (`claude -p`), it starts nothing. Once the helper names its address on its standard output,
+  campfire-claude reports to it what the session writes as it comes (the text and thinking of the main conversation's
+  answers, where a tool call starts and a model response stops, and where a turn begins and ends, and the session's
+  state, never a tool's input or output, nor anything of a sub-agent), with `POST http://127.0.0.1:<port>/live` and the
+  token in `x-campfire-token`: the one network host it declares. While its reports fail, it sends the session's state
+  again every 5 seconds, one request at a time, until one gets through. It takes the chat's messages, stops, take-backs
+  and discards from its helper's standard output, and only while that helper runs, and reports for each take-back or
+  discard whether it took the message out of its queue or the session had already taken it: it submits a message to the
+  session as the person's own words (`$.prompt.submit({ text, asUser: true })`), which expands no `@` file mention and
+  no image, and a stop ends the conversation's running turn (`$.turn.abort`).
 - **The helper process** reads the session's transcript (the file Claude Code names for the session, under
   `~/.claude/projects/`, or `CLAUDE_CONFIG_DIR`'s `projects/` where that is set) again once its size or time changes,
   and serves only the text of the messages typed at the prompt (a slash command as its name and arguments, a shell
@@ -97,7 +105,11 @@ credentials.
   into the terminal's label with herdr's `hc label`, and removes them when it ends, unless another helper has written
   its own there since. Whoever can read the terminal's labels through herdr can ask it for the conversation; the token
   keeps out other programs and users that only reach the port; a report it takes only with the token too, as JSON of at
-  most 4 MiB. It opens no connection of its own. It ends with the session's process, which it checks every two seconds.
-  It writes nothing but the label, and logs only to Claude Code's debug log, through campfire-claude; where it cannot
-  start or ends with an error, campfire-claude shows one line in the session's terminal with the step, or the exit code
-  and the helper's last line on stderr.
+  most 4 MiB. With the token it also takes a message (into the running answer or held until the session is idle), a
+  stop, and the taking back or discarding of a held message, and writes each as one line on its standard output for
+  campfire-claude, answering a take-back or discard of a held message only once campfire-claude reports it, or after 5
+  seconds without a report, so whoever can read the terminal's labels through herdr can also type into the session. It
+  opens no connection of its own. It ends with the session's process, which it checks every two seconds. It writes
+  nothing but the label, and logs only to Claude Code's debug log, through campfire-claude; where it cannot start or
+  ends with an error, campfire-claude shows one line in the session's terminal with the step, or the exit code and the
+  helper's last line on stderr.

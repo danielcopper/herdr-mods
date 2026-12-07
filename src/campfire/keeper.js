@@ -2,6 +2,7 @@ import { checking, focused, hc, notify, panes, run, terminals } from "herdr";
 import { editTidied } from "./layout.js";
 import { CHAT_LABEL, PAIRED_LABEL, apartIn, isChatOf, pairIn, placeOf, showTerminalIn } from "./pair.js";
 import { SWAP_NOTICES } from "./swap.js";
+import { freshId } from "./ids.js";
 import { labelsOf } from "./terminals.js";
 import { onThisMachine } from "../../lib/machine.js";
 import { firstLine } from "../../lib/text.js";
@@ -28,9 +29,6 @@ async function labelFailure(terminal, labels) {
   const ran = await hc(["label", terminal, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)]).catch((e) => ({ code: -1, stdout: "", stderr: e.message }));
   return ran.code === 0 ? "" : firstLine(ran.stderr || ran.stdout) || `hc label endete mit ${ran.code}`;
 }
-
-const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const freshId = () => `s${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
 
 export class PairKeeper {
   constructor(terminal, startOf) {
@@ -71,7 +69,7 @@ export class PairKeeper {
       let apart = false;
       try {
         const done = await editTidied((doc) => {
-          const made = pairIn(doc, this.terminal, view, freshId());
+          const made = pairIn(doc, this.terminal, view, freshId("s"));
           pane = placeOf(doc, isChatOf(this.terminal))?.node.id ?? null;
           apart = apartIn(doc, this.terminal);
           return (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;

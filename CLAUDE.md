@@ -25,11 +25,11 @@ Claude Code mod's folder (GLOSSARY.md).
 
 Work starts from an issue: open questions under `## To decide` (one checkbox each, checked off with a pointer like
 `→ D1` once answered), decisions under `## Decisions` (appended; a changed one is struck through and re-added with its
-date). An epic holds its own; a sub-issue says "See epic #N". A hard-to-reverse, surprising trade-off also gets an ADR
-in `docs/adr/`, linked from the issue. Every `## Done when` item becomes a test seen failing first, or is marked
-"(device)". The PR body repeats the decisions and becomes the squash commit. The `decisions` CI check enforces the issue
-sections and the ADR format ([rules](https://github.com/danielcopper/.github#the-decisions-check)); the rest is for
-review.
+date). An epic holds its own; a sub-issue says "See epic #N". A decision that shapes more than its issue, would surprise
+without its context and was a real choice also gets an ADR in `docs/adr/`, linked from the issue. Every `## Done when`
+item becomes a test seen failing first, or is marked "(device)". The PR body repeats the decisions and becomes the
+squash commit. The `decisions` CI check enforces the issue sections and the ADR format
+([rules](https://github.com/danielcopper/.github#the-decisions-check)); the rest is for review.
 
 **Terms** are defined in `GLOSSARY.md`: name things in code, issues and docs by it. **ADRs** in `docs/adr/`: read the
 ones a change touches before designing it.
