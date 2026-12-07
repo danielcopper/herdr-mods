@@ -2106,6 +2106,19 @@ test("when the chat's pane gets the keyboard without a word from herdr, as the s
   assert.equal(host.keyboard, "field");
 });
 
+test("a chat that had the keyboard when it left the screen, hidden by the swap or behind another tab, where herdr draws it no more, gives it to the field again when it comes back", async () => {
+  const { view, cx, host } = await liveChat({ focus: { pane: "p-chat", terminal: null } });
+  const looked = async () => (view.render(), await cx.fire());
+  await looked();
+  assert.equal(host.keyboard, "field");
+  host.focus = { pane: "p-term", terminal: TERM };
+  host.keyboard = "terminal";
+  await cx.tick();
+  host.focus = { pane: "p-chat", terminal: null };
+  await looked();
+  assert.equal(host.keyboard, "field");
+});
+
 test("a chat that opens with the keyboard in its pane gives it to the field once the conversation is there; a new helper process later does not take it from the conversation", async () => {
   const { view, cx, host } = await openChat({ focus: { pane: "p-chat", terminal: null } });
   const looked = async () => (view.render(), await cx.fire());

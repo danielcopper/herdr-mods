@@ -1657,6 +1657,11 @@ export default class Campfire extends View {
     this.cx.timer.after(0, () => this.field.input.focus());
   }
 
+  // herdr draws no hidden pair member and no pane of a tab not shown, so leaving the screen shows only here.
+  noticeAway() {
+    if (this.here && focused()?.pane !== this.pair.pane) this.here = false;
+  }
+
   swapOnce(given, cx) {
     this.overlay = given.overlay;
     if (checking()) return;
@@ -1671,6 +1676,7 @@ export default class Campfire extends View {
   }
 
   watch(cx) {
+    this.noticeAway();
     this.trackFollow();
     this.readSettings(cx);
     if (!this.terminal) return;

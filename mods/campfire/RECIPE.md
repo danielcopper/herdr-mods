@@ -246,7 +246,9 @@ shows; a chat the swap opens shows the chat.
 - herdr's list scrolls to an item, not by pixels: each arrow key brings the next item's top to the top of the list.
 - herdr tells a mod pane nothing when `pane.focus` or a click on its tab gives it the keyboard; only `pane.go` and a
   popup closing over it send `focus`. The chat reads `focused()` as it draws, which herdr draws again when the focus
-  changes, and focuses the field on the next tick, as drawing may not move the keyboard.
+  changes, and focuses the field on the next tick, as drawing may not move the keyboard. herdr draws no hidden half of a
+  pair and no pane of a tab not shown, so the chat notices it lost the keyboard at its next watch, once a second: a chat
+  that comes back within that second leaves the keyboard where herdr put it.
 - `$.turn.abort` cancels the turn but leaves a Code Mode script that runs on beyond it (its call returns a receipt
   early, `keptByTurnAbort` in Claude Code 2.1.337's mod types), and the question or permission prompt that script raises
   later; Escape ends both, hence "Stopp" as a key. `run("terminal.send_key")` needs a view of the terminal, which the
