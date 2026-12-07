@@ -339,7 +339,7 @@ export class Field {
       ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
-    const stops = this.answering && this.offers(VERBS.stop);
+    const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
       ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
       : sends && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));

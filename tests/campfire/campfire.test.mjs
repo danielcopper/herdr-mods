@@ -1945,6 +1945,23 @@ test('"Stopp" stands beside the field also while the session waits on the person
   assert.deepEqual(posted(host), []);
 });
 
+test('"Stopp" stands beside the field also while herdr reports the terminal working or waiting on the person with no answer running, as when a Code Mode script that outlived its turn asks a question; it presses Escape there', async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  for (const status of ["working", "blocked"]) {
+    host.agentList = [{ address: TERM, status }];
+    assert.ok(byId(view.render(), "campfire-stop"), status);
+    assert.equal(byId(view.render(), "campfire-send"), null);
+  }
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  assert.deepEqual(posted(host), []);
+  await wentIdle(host, cx);
+  assert.equal(byId(view.render(), "campfire-stop"), null);
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+});
+
 test('"Stopp" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   for (const status of ["idle", "done"]) {

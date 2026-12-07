@@ -35,13 +35,14 @@ campfire is in beta: what it shows and how it behaves may still change between r
 - Without campfire-claude's reports (an older campfire-claude, or none reached the helper process), a strip at the
   bottom says that live updates are missing; the chat then shows the saved conversation as it changes.
 - Below the conversation the text field, "Nachricht an Claude Code" while it is empty, with "Senden" beside it, or
-  "Stopp" while an answer runs, also while the session waits on you (a permission prompt, a question). It grows with its
-  text up to 8 lines, then scrolls. A message sent shows as your bubble at once. One queued stands above the field as
-  "Wartet" with its first line until the session takes it, then as your bubble; one that could not be sent stands there
-  as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins Feld" (its text back into the field,
-  before what the field holds) and "Verwerfen". Without campfire-claude's reports the field sends nothing and says so
-  above it. The chat offers only what the helper process names in its capabilities: a helper that names none gets no
-  field and no "Stopp".
+  "Stopp" while an answer runs, also while the session waits on you (a permission prompt, a question), and while herdr
+  reports the terminal working or waiting on you with no answer running (a question from a Code Mode script that
+  outlived its turn). It grows with its text up to 8 lines, then scrolls. A message sent shows as your bubble at once.
+  One queued stands above the field as "Wartet" with its first line until the session takes it, then as your bubble; one
+  that could not be sent stands there as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins
+  Feld" (its text back into the field, before what the field holds) and "Verwerfen". Without campfire-claude's reports
+  the field sends nothing and says so above it. The chat offers only what the helper process names in its capabilities:
+  a helper that names none gets no field and no "Stopp".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why: no terminal, no helper process of campfire-claude for the

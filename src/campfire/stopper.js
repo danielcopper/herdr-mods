@@ -24,6 +24,10 @@ export class Stopper {
     return agents().find((a) => a.address === this.chat.terminal)?.status ?? null;
   }
 
+  reportsRunning() {
+    return RUNNING.has(this.status());
+  }
+
   running() {
     const status = this.status();
     return status === null ? this.answering() : RUNNING.has(status);
