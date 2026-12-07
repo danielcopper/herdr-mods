@@ -1008,6 +1008,28 @@ test('a take-back of a queued message the session took before the mod read it is
   expect(aboutMessages(engine.posted)).toEqual([...queue.reported, ...steer.reported, ...takeBack.went])
 })
 
+test('a take-back of a message the mod holds nowhere and never took is reported taken out: it goes to no session', async ($, on) => {
+  const { takeBack } = SENT_MESSAGES.steps
+  const engine = await chatting($, on)
+  await told(engine, takeBack.command)
+  expect(engine.submitted).toEqual([])
+  expect(aboutMessages(engine.posted)).toEqual(takeBack.reported)
+})
+
+test('what a failed report said of a take-back the session had taken comes again after the next hello', async ($, on) => {
+  const { queue, takeBack } = SENT_MESSAGES.steps
+  let down = false
+  const engine = await chatting($, on, { time: undefined, status: { now: 'busy' }, fetched: () => (down ? DOWN : UP) })
+  await told(engine, queue.command)
+  await $.session.state({ status: 'idle' })
+  await engine.settle()
+  down = true
+  await told(engine, takeBack.command)
+  down = false
+  await engine.clock!.advance(5000)
+  expect(engine.posted.at(-1)?.events).toEqual([{ type: 'hello', state: 'idle' }, ...takeBack.went])
+})
+
 test('what a failed report said of a take-out comes again after the next hello', async ($, on) => {
   const { queue, takeBack } = SENT_MESSAGES.steps
   let down = false

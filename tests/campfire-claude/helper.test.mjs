@@ -718,6 +718,36 @@ test("a take-out campfire-claude reports only after the hold serves the message 
   for (const address of [discarded, helloFirst]) assert.deepEqual(get(address).body.live.messages, [{ ...waiting, state: "returned" }]);
 });
 
+test("a take-out of a message the chat sent that the mod has not yet reported queued is answered as gone, and goes to no mod", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  report(address, [{ type: "hello", state: "busy" }]);
+  ask(address, { path: "/send", body: toQueue(waiting) });
+  assert.deepEqual(ask(address, SENT_MESSAGES.steps.takeBack.asked), { status: 200, body: { went: true } });
+  await sleep(100);
+  assert.deepEqual(commandsOf(helper).map((c) => c.split(" ")[1]), ["send"]);
+});
+
+test("a take-out campfire-claude reports in time after a hello that said it no longer holds the message settles it as any other: taken out, it leaves; gone, it shows as sent", async () => {
+  const { waiting } = SENT_MESSAGES;
+  const { takeBack } = SENT_MESSAGES.steps;
+  const takenOut = startHelper();
+  const went = startHelper();
+  const addresses = await Promise.all([takenOut, went].map(addressOf));
+  for (const address of addresses) queuedAt(address, waiting);
+  const answers = addresses.map((address) => askLater(address, takeBack.asked));
+  await until("the take-backs on stdout", () => [takenOut, went].every((helper) => commandsOf(helper).length === 2));
+  report(addresses[0], [{ type: "hello", state: "busy" }, ...takeBack.reported]);
+  report(addresses[1], [{ type: "hello", state: "busy" }, ...takeBack.went]);
+  assert.deepEqual(await answers[0], { status: 200, body: {} });
+  assert.deepEqual(await answers[1], { status: 200, body: { went: true } });
+  assert.equal(get(addresses[0]).body.live.messages, undefined);
+  const { live } = get(addresses[1]).body;
+  assert.equal(live.messages, undefined);
+  assert.deepEqual(live.rows, [{ id: waiting.id, kind: "user", text: waiting.text }]);
+});
+
 test('"Jetzt senden" for a message whose take-out is under way is refused, so nothing shows a message that never went', async () => {
   const { waiting } = SENT_MESSAGES;
   const { takeBack } = SENT_MESSAGES.steps;
