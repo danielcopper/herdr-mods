@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { APPROVALS, LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const HELPER = join(repo, "plugins/campfire-claude/helper/campfire-helper.mjs");
@@ -75,17 +75,18 @@ async function until(what, check, ms = 10000, said = () => "") {
   assert.fail(`timed out waiting for ${what}${said()}`);
 }
 // Through a node of its own, as the chat asks with fetch: from Node 25 on, the runner's permission model bars a test's own connections.
-const FETCH = `const [url, header, token, body] = process.argv.slice(1);
-const sent = body === undefined ? {} : { method: "POST", body };
-fetch(url, { ...sent, headers: header ? { [header]: token } : {}, signal: AbortSignal.timeout(10000) }).then(
+const FETCH = `const [url, header, token, body, more] = process.argv.slice(1);
+const sent = body === undefined || body === "" ? {} : { method: "POST", body };
+fetch(url, { ...sent, headers: { ...(header ? { [header]: token } : {}), ...JSON.parse(more ?? "{}") }, signal: AbortSignal.timeout(10000) }).then(
   async (r) => process.stdout.write(JSON.stringify({ status: r.status, body: await r.json() })),
   (e) => process.stdout.write(JSON.stringify({ failed: e.cause?.code ?? e.message })),
 );`;
 const tokenOf = (address) => address.split("#")[1];
-function get(address, { path = SAVED_CONVERSATION.path, token = tokenOf(address), body } = {}) {
+function get(address, { path = SAVED_CONVERSATION.path, token = tokenOf(address), body, more } = {}) {
   const url = `${address.split("#")[0]}${path}`;
   const header = token === null ? ["", ""] : [SAVED_CONVERSATION.tokenHeader, token];
-  const r = spawnSync("env", ["-u", "NODE_OPTIONS", process.execPath, "-e", FETCH, url, ...header, ...(body === undefined ? [] : [body])], { encoding: "utf8" });
+  const sent = more === undefined ? (body === undefined ? [] : [body]) : [body ?? "", JSON.stringify(more)];
+  const r = spawnSync("env", ["-u", "NODE_OPTIONS", process.execPath, "-e", FETCH, url, ...header, ...sent], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 }
@@ -648,7 +649,7 @@ test("the helper process takes a message only with its token, an id, some text a
 test("the helper process names the verbs and lanes campfire-claude carries out in every answer, with the rows or without", async () => {
   const helper = startHelper();
   const address = await addressOf(helper);
-  assert.deepEqual(get(address).body.capabilities, { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] });
+  assert.deepEqual(get(address).body.capabilities, { verbs: ["send", "stop", "take-back", "discard", "reply"], lanes: ["steer", "queue"] });
   assert.deepEqual(get(address, { path: `${SAVED_CONVERSATION.path}?version=1` }).body.capabilities, SAVED_CONVERSATION.capabilities);
 });
 
@@ -967,4 +968,95 @@ test("a message the mod has sent stays the person's row when a hello no longer n
   const { live } = get(address).body;
   assert.deepEqual(live.rows, [{ id: waiting.id, kind: "user", text: waiting.text }]);
   assert.equal(live.messages, undefined);
+});
+
+
+// A request that waits for its answer, through a node of its own as FETCH, while the test goes on; `done` gives the answer.
+function postLater(address, path, body) {
+  const url = `${address.split("#")[0]}${path}`;
+  const child = spawn("env", ["-u", "NODE_OPTIONS", process.execPath, "-e", FETCH, url, SAVED_CONVERSATION.tokenHeader, tokenOf(address), JSON.stringify(body)], { stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  child.stdout.on("data", (d) => (said += d));
+  const done = new Promise((resolve) => child.on("close", () => resolve(said ? JSON.parse(said) : null)));
+  after(() => child.kill());
+  return { child, done };
+}
+const readOnScreen = (address) => get(address, { more: { "x-campfire-on-screen": "1" } });
+const approvalsOf = (address) => get(address).body.live.approvals ?? [];
+const { command: COMMAND, folder: FOLDER, plain: PLAIN } = APPROVALS;
+const helloWaiting = (address) => report(address, [{ type: "hello", state: "waiting", turn: LIVE_ANSWER.turn }]);
+
+test("an approval the mod holds is served to the chat with its tool, command, description, rule, agent and choices, the open ones in the order they came; the chat's reply answers the mod with its choice, and the approval leaves", async () => {
+  const helper = startHelper({ lines: LIVE_ANSWER.session.asked });
+  const address = await addressOf(helper);
+  helloWaiting(address);
+  const command = postLater(address, "/ask", COMMAND.asked);
+  await until("the command served", () => approvalsOf(address).length === 1);
+  const folder = postLater(address, "/ask", FOLDER.asked);
+  await until("the folder served", () => readOnScreen(address).body.live.approvals?.length === 2);
+  assert.deepEqual(readOnScreen(address), { status: 200, body: APPROVALS.open });
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(COMMAND.replies.always) }), { status: 200, body: {} });
+  assert.deepEqual(await command.done, { status: 200, body: { choice: "always" } });
+  assert.deepEqual(readOnScreen(address).body.live.approvals, [FOLDER.served]);
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(FOLDER.replies.reject) }), { status: 200, body: {} });
+  assert.deepEqual(await folder.done, { status: 200, body: { choice: "reject" } });
+  assert.equal(get(address).body.live.approvals, undefined);
+});
+
+test("a reply to an approval no longer open is refused, so the chat knows the terminal answered it; one with a choice the approval does not offer, or without its token, too", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(COMMAND.replies.once) }), { status: 409, body: { error: "die Anfrage ist nicht mehr offen" } });
+  const plain = postLater(address, "/ask", PLAIN.asked);
+  await until("the approval served", () => approvalsOf(address).length === 1);
+  assert.deepEqual(approvalsOf(address), [PLAIN.served]);
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(PLAIN.replies.always) }), { status: 400, body: { error: "no such choice" } });
+  assert.equal(get(address, { path: "/reply", body: JSON.stringify(PLAIN.replies.once), token: "0".repeat(32) }).status, 404);
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(PLAIN.replies.once) }), { status: 200, body: {} });
+  assert.deepEqual(await plain.done, { status: 200, body: { choice: "once" } });
+  assert.deepEqual(get(address, { path: "/reply", body: JSON.stringify(PLAIN.replies.once) }).status, 409);
+});
+
+test("an approval the mod reports answered in the terminal leaves the chat, and the mod's ask is answered as gone; one whose ask closes unanswered, as when the terminal refuses it, leaves too", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  const command = postLater(address, "/ask", COMMAND.asked);
+  await until("the approval served", () => approvalsOf(address).length === 1);
+  report(address, [{ type: "answered", id: COMMAND.asked.id }]);
+  assert.deepEqual(await command.done, { status: 200, body: { gone: true } });
+  assert.deepEqual(approvalsOf(address), []);
+  const plain = postLater(address, "/ask", PLAIN.asked);
+  await until("the next approval served", () => approvalsOf(address).length === 1);
+  plain.child.kill();
+  await until("the closed approval gone", () => approvalsOf(address).length === 0);
+});
+
+test("a sub-agent's approval is held while a chat says with its reads that it is on screen, and goes to the terminal 3 seconds after the last such read, or after it came where none said so", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  const unseen = postLater(address, "/ask", FOLDER.asked);
+  await until("the approval served", () => approvalsOf(address).length === 1);
+  assert.deepEqual(await unseen.done, { status: 200, body: { release: true } });
+  assert.deepEqual(approvalsOf(address), []);
+  const seen = postLater(address, "/ask", FOLDER.asked);
+  const until4s = Date.now() + 4000;
+  let released = null;
+  void seen.done.then((said) => (released = said));
+  while (Date.now() < until4s) {
+    readOnScreen(address);
+    await sleep(500);
+  }
+  assert.equal(released, null, "held while a chat is on screen");
+  const stopped = Date.now();
+  assert.deepEqual(await seen.done, { status: 200, body: { release: true } });
+  assert.ok(Date.now() - stopped > 2000, "let go only 3 s after the last read on screen");
+});
+
+test("the helper process holds an approval only with its token, as JSON naming its id, tool and command", async () => {
+  const helper = startHelper();
+  const address = await addressOf(helper);
+  assert.deepEqual(get(address, { path: "/ask", body: JSON.stringify({ id: "a1", tool: "Bash" }) }), { status: 400, body: { error: "no approval" } });
+  assert.deepEqual(get(address, { path: "/ask", body: "{" }), { status: 400, body: { error: "no approval" } });
+  assert.equal(get(address, { path: "/ask", body: JSON.stringify(COMMAND.asked), token: "0".repeat(32) }).status, 404);
+  assert.deepEqual(approvalsOf(address), []);
 });

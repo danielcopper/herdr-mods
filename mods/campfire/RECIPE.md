@@ -151,13 +151,14 @@ shows; a chat the swap opens shows the chat.
   (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`), the token in `x-campfire-token`: `POST /send` with an
   id the chat makes, the text and the lane (`steer` or `queue`), `POST /stop`, and `POST /take-back` and `POST /discard`
   with a held message's id; the helper names the verbs and lanes it carries out as `capabilities` in each conversation
-  answer. The helper hands each to campfire-claude as a line on its standard output. campfire-claude submits a message
-  with `$.prompt.submit({ text, asUser: true })` once: to the steer lane with `wait: false` while the session works,
-  else as a turn of its own; to the queue lane at once while the session is idle and no message it submitted waits to
-  start, else it holds the message, reports it queued, and submits it once the session is idle, one turn each. "Jetzt
-  senden" sends a queued message to the steer lane, which takes it out of the queue; "Zurück ins Feld" and "Verwerfen"
-  take it out too, once campfire-claude reports it took the message out of its queue; one the session took meanwhile is
-  neither put back nor sent twice: the chat says it went and shows it as sent, and Ctrl+Enter leaves it out. Where
+  answer. The helper hands each to campfire-claude as a line on its standard output; `POST /reply` with an approval's id
+  and its choice answers an approval (below). campfire-claude submits a message with
+  `$.prompt.submit({ text, asUser: true })` once: to the steer lane with `wait: false` while the session works, else as
+  a turn of its own; to the queue lane at once while the session is idle and no message it submitted waits to start,
+  else it holds the message, reports it queued, and submits it once the session is idle, one turn each. "Jetzt senden"
+  sends a queued message to the steer lane, which takes it out of the queue; "Zurück ins Feld" and "Verwerfen" take it
+  out too, once campfire-claude reports it took the message out of its queue; one the session took meanwhile is neither
+  put back nor sent twice: the chat says it went and shows it as sent, and Ctrl+Enter leaves it out. Where
   campfire-claude does not report within 5 seconds, the message stays, with the reason, and a take-back or discard it
   reports later, also one whose report failed first, still brings the text back into the field; "Jetzt senden" is
   refused while a take-out is under way. After a stop the held messages go to the session next. A message the session
@@ -180,6 +181,29 @@ shows; a chat the swap opens shows the chat.
   line, or at once for a press within a second of the last; campfire-claude holds it until the session is idle anyway. A
   message the person types in the terminal while an answer runs shows as their bubble too. A message from the field
   expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's prompt.
+- An approval (a permission request of the session) that campfire-claude holds stands above the text field, where the
+  queued messages stand: the tool, and for a sub-agent's "vom Agenten" with the description of the Agent call that
+  started it and its type (its type alone where campfire-claude did not see it start), with "1 von 2" where several are
+  open, the oldest shown; then the command, file or address, the description, "Möchtest du fortfahren?" and the answers
+  "1. Ja", "2. Ja, und …" and "3. Nein". The second names what it applies, in the words of the terminal's own second
+  answer: the suggested rules and folders, a change of mode only where the suggestion holds nothing else; with no
+  suggestion there is none, and "Nein" is 2. The number keys, the arrow keys and Enter, or a click answer it, Esc
+  refuses; while it is open it has the keyboard, after the answer the keyboard goes back to the field (or to the next
+  approval), and the field is locked: it sends nothing and offers no "Senden"; "Stop" still stands. A refusal of the
+  conversation's own request stops the running answer (`deny` with `interrupt`); a refused sub-agent's request lets the
+  agent go on (`deny`). The chat sends `POST /reply` with the choice `once`, `always` or `reject`; a reply the helper
+  refuses, as for an approval the terminal answered meanwhile, shows its reason above the field. Only a helper that
+  names `reply` among its capabilities gets approvals drawn.
+- campfire-claude holds the conversation's own permission requests (`classic.PermissionRequest`) whenever a helper
+  process is reachable and its reports get through; with none it passes the request to the terminal at once. The
+  terminal's dialog stays open meanwhile, and whichever answers first wins: when the session stops waiting on the
+  person, or the terminal's dialog moves on to the next request, campfire-claude lets the request it held go and tells
+  the helper process, which takes it out of the chat; a refusal in the terminal ends all open requests. A sub-agent's
+  request it holds only while a chat says with its reads that it is drawn on screen (`x-campfire-on-screen: 1`, sent
+  while herdr drew the chat within the last 1.5 seconds): 3 seconds after the last such read, or after the request came
+  where none said so, it goes to the terminal for good. A person's own `PermissionRequest` hooks decide first; a
+  question (`AskUserQuestion`) and a plan approval (`ExitPlanMode`) pass untouched. A held request waits up to 9 minutes
+  per ask of the helper and is then asked again.
 - Every second it reads that terminal's label `campfire`, the address and token the helper process of its session writes
   there, and asks that address for the conversation with herdr's `fetch`, the token in the request header
   `x-campfire-token`; a new label is read anew. While the session is busy it asks every 50 ms, with the version it
@@ -263,6 +287,13 @@ shows; a chat the swap opens shows the chat.
   typed prompt: hence no Escape while herdr reports the terminal idle or done, and never two in a row from the chat. A
   turn that ends on its own between the check and the key leaves that half second open.
 - The field has no slash menu; what a slash command sent from it does is not checked yet.
+- Claude Code tells a hook nothing when the terminal's dialog answers a request: an allow shows only as the session
+  leaving its waiting state (or, with several open, as the dialog drawing the next request), a refusal as the hook's
+  abort signal. Both were probed on Claude Code 2.1.337 and 2.1.339; a later version may change them.
+- A sub-agent's request held for the chat shows no dialog in the terminal, and the session stays busy: where the chat
+  leaves the screen it waits up to 3 seconds before the terminal asks.
+- A hook's time budget stands still only while a call to `$` is under way, so campfire-claude waits for the chat's
+  answer in a long poll to the helper process (`POST /ask`), not on a timer.
 
 ## Done when
 
@@ -283,4 +314,8 @@ shows; a chat the swap opens shows the chat.
   "Stop" ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter stops the
   answer and sends the queued messages and the field's text as one.
 - herdr's leader key and pane switching work while the text field has the keyboard.
+- An approval answered in the chat closes the terminal's dialog in a real session, and one answered in the terminal
+  clears the chat.
+- A background sub-agent's request shows in the chat and its answer runs the command; with the terminal shown instead,
+  the terminal's dialog appears.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

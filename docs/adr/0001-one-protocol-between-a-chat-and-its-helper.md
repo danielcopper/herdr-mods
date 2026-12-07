@@ -1,7 +1,7 @@
 ---
 status: accepted
 decided: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
 ---
 
 # One protocol between a chat and its agent's helper process
@@ -15,6 +15,17 @@ answer, and the chat offers only those: a control whose verb is missing is not d
 (opencode, pi) therefore needs no change to the chat's controls, only the subset its agent supports. A helper confirms a
 `take-back` or `discard` only once its agent's mod has taken the message out of what it holds; a message the session
 already took is answered as gone, so the chat neither puts it back into the field nor sends it twice.
+
+An agent's permission request that its mod holds for the chat (an approval) is answered with the verb `reply`, an
+approval's id and one of the choices `once` (allow this call), `always` (allow it and apply the rule the agent suggests)
+or `reject` (refuse it). The helper serves each open approval in the conversation answer's `live.approvals`, oldest
+first, in agent-neutral fields: `id`, `tool`, `command` (what it would run, or the file or address it would touch),
+`description` where the agent gave one, `rule` as the text that labels the second answer where the agent suggests one,
+`agent` naming the sub-agent that asks, and `choices`, the ones the approval offers (no `always` without a rule). A
+reply to an approval no longer open is refused, so the chat knows it was answered elsewhere. A chat drawn on screen says
+so with each read of the conversation (the header `x-campfire-on-screen: 1`), so a helper can hold a request only while
+someone can answer it. How an agent's mod hands a request to its helper and waits for the answer is between the two and
+not part of this protocol (campfire-claude asks with `POST /ask`, a long poll; issue #57).
 
 The lanes are named as opencode names them (pi calls the queue lane follow-up). The comparison behind it (issue #55,
 ruling of 2026-12-06): Claude Code, opencode and pi all send a message typed while an answer runs into that answer on

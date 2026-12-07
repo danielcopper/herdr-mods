@@ -81,7 +81,8 @@ The field below the conversation that sends a message to the session through the
 which submits it as the person's own words: Enter to the steer lane, Ctrl+X, then Enter, or Alt+Enter to the queue lane,
 and Ctrl+Enter sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden"
 beside it, or "Stop", which ends the running answer, also while it waits on the person, and stands there too while herdr
-reports the terminal working or waiting with no answer running.\
+reports the terminal working or waiting with no answer running. While an approval is open the field is locked: it sends
+nothing and offers no "Senden", and the approval has the keyboard.\
 _Avoid_: input, prompt box
 
 **Lane** (steer, queue):\
@@ -97,9 +98,18 @@ out only once campfire-claude has taken it out of its queue (one the session too
 When the terminal's conversation changes, it goes to neither conversation but back into the text field.\
 _Avoid_: pending message, draft
 
+**Approval** ("Anfrage"):\
+A permission request of the session that campfire-claude holds for the chat while a helper process is reachable (a
+sub-agent's only while a chat is on screen): it stands above the text field with its tool, command, description and,
+from a sub-agent, the agent's name, asks "Möchtest du fortfahren?" and offers "Ja", "Ja, und …" (naming the rule or
+folder it applies, only where the session suggests one) and "Nein". The terminal's dialog of the conversation's own
+request stays open beside it, and whichever answers first wins; a sub-agent's request shows no dialog while it is held.
+Questions and plan approvals are none.\
+_Avoid_: permission prompt (the terminal's own dialog), dialog
+
 **Capabilities**:\
-The verbs (`send`, `stop`, `take-back`, `discard`) and lanes a helper process names as the ones its agent's mod carries
-out; the chat offers only those.\
+The verbs (`send`, `stop`, `take-back`, `discard`, `reply`) and lanes a helper process names as the ones its agent's mod
+carries out; the chat offers only those.\
 _Avoid_: features, permissions
 
 **campfire's settings file**:\
@@ -109,7 +119,8 @@ _Avoid_: features, permissions
 **Helper process**:\
 The process campfire-claude starts with an interactive Claude Code session in a herdr terminal and ends with it; it
 serves the session's conversation on `127.0.0.1` and names its address and token in the terminal's label `campfire`, and
-takes the chat's verbs (send, stop, take back, discard), which campfire-claude carries out on the session.\
+takes the chat's verbs (send, stop, take back, discard, reply), which campfire-claude carries out on the session; it
+holds the approvals campfire-claude hands it until the chat or the terminal answers them.\
 _Avoid_: server, daemon, sidecar
 
 **Recorded sequence**:\

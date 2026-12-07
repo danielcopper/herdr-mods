@@ -46,6 +46,7 @@ export const FIELD_TEXT = {
   notBound: (reason) => `Enter, Strg+X, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
 };
 export const LANES = { steer: "steer", queue: "queue" };
+const SENDS = new Set([FIELD_ACTIONS.send, FIELD_ACTIONS.queue, FIELD_ACTIONS.queueNext, FIELD_ACTIONS.sendNow]);
 
 export const historyOf = (rows) =>
   rows.filter((row) => row.kind === "user" && !row.command && row.text.trim() !== "").map((row) => row.text)
@@ -95,7 +96,12 @@ export class Field {
     }
   }
 
+  locked() {
+    return this.chat.approvals.current() !== null;
+  }
+
   pressed(action, cx) {
+    if (this.locked() && SENDS.has(action)) return;
     const armed = this.armed;
     this.armed = false;
     if (armed) cx.notify();
@@ -340,10 +346,11 @@ export class Field {
       ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
+    const locked = this.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
       ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
-      : sends && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
+      : sends && !locked && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
     const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {
@@ -353,10 +360,12 @@ export class Field {
       // A key a binding takes reaches neither: the field's own (Backspace, arrows) end the Ctrl+X at their release.
       .on_key_down((e, cx) => e.key !== "enter" && this.otherKey(cx))
       .on_key_up((e, cx) => e.key !== "x" && this.otherKey(cx))
-      .child(Textarea.new(this.input).flex_1().text_size(13.5).text_color(t.foreground));
+      .when(locked, (el) => el.opacity(0.5))
+      .child(Textarea.new(this.input).flex_1().text_size(13.5).text_color(t.foreground).disabled(locked));
     const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
+        .children(this.chat.approvals.draw(t))
         .children(above.map((m) => this.message(m, t)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(row));

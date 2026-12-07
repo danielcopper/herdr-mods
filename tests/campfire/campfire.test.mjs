@@ -9,7 +9,7 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
+import { APPROVALS, LIVE_ANSWER, SAVED_CONVERSATION, SENT_MESSAGES, TEXTLESS_THINKING } from "../../plugins/campfire-claude/tests/sequences/conversation.ts";
 import { HERDR_GLOBALS, catppuccinTheme, copperTheme, deferred, element, fakeCx, fakeHerdr, rowHandlerRefused, settle, virtualList } from "../herdr-host.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -237,7 +237,18 @@ const PAIRED = "campfire.paired";
 const asked = (call) => `${call.url} ${call.options.headers[TOKEN_HEADER]}`;
 const askOf = (address) => address.replace("#", `${PATH} `);
 
-const chatCx = (options = {}) => fakeCx({ focusHandle: () => ({ focus: () => (globalThis.__chatHost.keyboard = "list") }), ...options });
+// The chat's focus handles in the order it makes them: the conversation's, then the approval's.
+const chatCx = (options = {}) => {
+  const names = ["list", "approval"];
+  let made = 0;
+  return fakeCx({
+    focusHandle: () => {
+      const name = names[made++];
+      return { focus: () => (globalThis.__chatHost.keyboard = name) };
+    },
+    ...options,
+  });
+};
 
 async function openChat(options = {}) {
   const host = fakeHost({ labels: { [LABEL]: ADDRESS }, ...options });
@@ -2486,4 +2497,132 @@ test("a message of the person's that starts with a slash but is no command is br
   act(view, cx, chat.FIELD_ACTIONS.older);
   assert.equal(host.field.value(), typed.text);
   assert.deepEqual(chat.historyOf([typed, { kind: "user", text: "/clear", command: true }]), [typed.text]);
+});
+
+
+const { command: COMMAND, folder: FOLDER, plain: PLAIN } = APPROVALS;
+const approvalBox = (view) => byId(view.render(), "campfire-approval");
+const approvalKey = (view, cx, key) => {
+  const stopped = cx.stopped;
+  cx.call((own) => approvalBox(view).with.on_key_down[0]({ key, keystroke: key, modifiers: {} }, own));
+  return cx.stopped > stopped;
+};
+const openWith = (approvals, more = {}) => ({ ...APPROVALS.open, live: { ...APPROVALS.open.live, approvals }, ...more });
+const replies = (host) => posted(host).filter(([path]) => path === "/reply").map(([, body]) => body);
+
+test("an open approval stands above the text field with its tool, command and description, the question, and its answers numbered, the second naming the rule it applies; of several the oldest shows, with its place among them; a chat that connects while it is open shows it", async () => {
+  const { view } = await liveChat({}, APPROVALS.open);
+  const box = byId(byId(view.render(), "campfire-bottom"), "campfire-approval");
+  assert.ok(box, "above the text field, not in the conversation");
+  assert.equal(textOf(byId(box, "campfire-approval-head")), "Bash · 1 von 2");
+  assert.equal(textOf(byId(box, "campfire-approval-command")), COMMAND.served.command);
+  assert.equal(textOf(byId(box, "campfire-approval-description")), COMMAND.served.description);
+  assert.equal(textOf(byId(box, "campfire-approval-question")), "Möchtest du fortfahren?");
+  assert.deepEqual(["once", "always", "reject"].map((c) => textOf(byId(box, `campfire-approval-${c}`))), [
+    "1. Ja",
+    "2. Ja, und nicht mehr fragen bei: git tag * (für dieses Projekt)",
+    "3. Nein",
+  ]);
+  assert.ok(!shown(view).some((s) => s.includes(COMMAND.served.command)));
+});
+
+test("a request without a suggested rule offers no second answer, also where a helper process names it: yes is 1, no is 2", async () => {
+  const { view, cx, host } = await liveChat({}, openWith([{ ...PLAIN.served, choices: ["once", "always", "reject"] }]));
+  assert.equal(byId(approvalBox(view), "campfire-approval-always"), null);
+  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-reject")), "2. Nein");
+  approvalKey(view, cx, "2");
+  await settle();
+  assert.deepEqual(replies(host), [PLAIN.replies.reject]);
+});
+
+test("a sub-agent's request names the agent", async () => {
+  const { view } = await liveChat({}, openWith([FOLDER.served]));
+  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "Bash · vom Agenten Tests prüfen (general-purpose)");
+});
+
+test("the number keys answer a request, as do the arrow keys and Enter, a click, and Esc, which refuses; each answer goes to the helper process as its choice", async () => {
+  for (const [how, choice] of [["1", "once"], ["2", "always"], ["3", "reject"], ["down down enter", "reject"], ["down up enter", "once"], ["click", "always"], ["escape", "reject"]]) {
+    const { view, cx, host } = await liveChat({}, openWith([COMMAND.served]));
+    assert.ok(!approvalKey(view, cx, "a"), "other keys go on to herdr");
+    assert.ok(!approvalKey(view, cx, "4"), "a number it does not offer");
+    if (how === "click") click(view, cx, "campfire-approval-always");
+    else for (const key of how.split(" ")) assert.ok(approvalKey(view, cx, key), `${key} is the approval's`);
+    await settle();
+    assert.deepEqual(replies(host), [COMMAND.replies[choice]], how);
+    assert.equal(approvalBox(view), null, "it leaves once answered");
+  }
+});
+
+test("while a request shows it has the keyboard; after the answer the keyboard is back in the text field, or with the next request", async () => {
+  const { view, cx, host } = await liveChat({ focus: { pane: "p-chat", terminal: null } }, APPROVALS.open);
+  view.render();
+  await cx.fire();
+  assert.equal(host.keyboard, "approval");
+  approvalKey(view, cx, "1");
+  assert.equal(host.keyboard, "approval", "the sub-agent's request is next");
+  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "Bash · vom Agenten Tests prüfen (general-purpose)");
+  approvalKey(view, cx, "1");
+  assert.equal(host.keyboard, "field");
+  assert.equal(approvalBox(view), null);
+});
+
+test("the text field is locked while a request is open: it sends nothing and offers no Senden, and Stop still stands", async () => {
+  const { view, cx, host } = await liveChat({}, openWith([COMMAND.served], { live: { ...APPROVALS.open.live, approvals: [COMMAND.served], answering: false, state: "waiting" } }));
+  host.field.type("Lass das.", cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  act(view, cx, chat.FIELD_ACTIONS.sendNow);
+  await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(byId(view.render(), "campfire-send"), null);
+  assert.deepEqual(find(view.render(), (e) => e.kind === "textarea").with.disabled, [true]);
+  await polled({ cx, host }, openWith([COMMAND.served]), false);
+  assert.ok(byId(view.render(), "campfire-stop"), "Stop ends the running answer and the request with it");
+});
+
+test("an answer given in the terminal clears the chat's request: once the helper process no longer serves it, it leaves, and the field is free again", async () => {
+  const live = await liveChat({ focus: { pane: "p-chat", terminal: null } }, openWith([COMMAND.served]));
+  const { view, cx, host } = live;
+  view.render();
+  await cx.fire();
+  assert.equal(host.keyboard, "approval");
+  await polled(live, openWith([]), false);
+  assert.equal(approvalBox(view), null);
+  assert.equal(host.keyboard, "field");
+  assert.ok(byId(view.render(), "campfire-send") || byId(view.render(), "campfire-stop"));
+});
+
+test("an answer the helper process refuses, as for a request the terminal answered meanwhile, says so above the field", async () => {
+  const live = await liveChat({}, openWith([COMMAND.served]));
+  const { view, cx, host } = live;
+  approvalKey(view, cx, "1");
+  await settle();
+  await answerAt(host, "/reply", { status: 409, body: JSON.stringify({ error: "die Anfrage ist nicht mehr offen" }) });
+  assert.equal(textOf(byId(view.render(), "campfire-approval-problem")), "Nicht beantwortet: die Anfrage ist nicht mehr offen");
+  await polled(live, openWith([]), false);
+  assert.equal(approvalBox(view), null);
+});
+
+test("a helper process that names no reply among its capabilities gets no request drawn, and the field stays free", async () => {
+  const { view } = await liveChat({}, openWith([COMMAND.served], { capabilities: { ...APPROVALS.open.capabilities, verbs: ["send", "stop"] } }));
+  assert.equal(approvalBox(view), null);
+  assert.ok(byId(view.render(), "campfire-send") || byId(view.render(), "campfire-stop"));
+});
+
+test("a chat herdr draws says with each read that it is on screen; one herdr has not drawn lately, hidden in its pair or behind another tab, does not", async () => {
+  const { view, cx, host } = await liveChat({}, openWith([FOLDER.served]));
+  const onScreen = (call) => call.options.headers["x-campfire-on-screen"] ?? null;
+  assert.equal(onScreen(host.calls[0]), null, "not drawn before its first read");
+  view.render();
+  await cx.tick();
+  assert.equal(onScreen(host.calls.at(-1)), "1");
+  await host.answer(ok(JSON.stringify(openWith([FOLDER.served]))));
+  const realNow = Date.now;
+  Date.now = () => realNow() + chat.ON_SCREEN_MS;
+  try {
+    await cx.tick();
+    assert.equal(onScreen(host.calls.at(-1)), null);
+  } finally {
+    Date.now = realNow;
+  }
 });

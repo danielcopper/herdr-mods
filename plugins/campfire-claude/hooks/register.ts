@@ -1,4 +1,4 @@
-import type { EngineInterface, ProcessSpawnResult, PromptSubmitArgs, Register, Timer, TurnStepChunk } from 'claude-code'
+import type { EngineInterface, PermissionRequestDecision, ProcessSpawnResult, PromptSubmitArgs, Register, Timer, TurnStepChunk } from 'claude-code'
 
 const helpers = new Set<() => void>()
 let servedTerminal: string | null = null
@@ -44,6 +44,24 @@ let submitting = false
 let status = 'idle'
 let states = 0
 let mainTurn: string | null = null
+
+type Choice = 'once' | 'always' | 'reject'
+type Approval = { id: string; tool: string; command: string; description?: string; rule?: string; agent?: string; onScreenOnly?: true }
+type Held = { key: string; main: boolean; release: () => void }
+type Asked = { choice?: string; wait?: boolean }
+type Updates = NonNullable<Extract<PermissionRequestDecision, { behavior: 'allow' }>['updatedPermissions']>
+type Update = Updates[number]
+const CHOICES = new Set<string>(['once', 'always', 'reject'])
+// Questions and plan approvals raise this request too; the chat does not answer them.
+const PASSED_ON = new Set(['AskUserQuestion', 'ExitPlanMode'])
+const ASK_TIMEOUT_MS = 600_000
+const held = new Map<string, Held>()
+let approvalsAsked = 0
+// The terminal shows one dialog at a time: the held request it shows, and the one it drew last.
+let shownAsk: string | null = null
+let lastAsk: string | null = null
+let waiting = false
+const agents = new Map<string, { description: string; type: string }>()
 
 const sameBlock = (a: Report | undefined, b: Report): boolean =>
   a?.type === b.type && a.turn === b.turn && a.step === b.step && a.index === b.index
@@ -443,6 +461,134 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
   if (!stopped) sayEnded($, output)
 }
 
+function sortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedKeys)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sortedKeys((value as Record<string, unknown>)[k])]))
+}
+// The terminal's dialog names no request: it ties to one by its tool and input alone.
+export const askKey = (tool: string, input: unknown): string => `${tool}\n${JSON.stringify(sortedKeys(input)) ?? ''}`
+
+const SHOWN_FIELDS = ['command', 'file_path', 'notebook_path', 'url', 'query', 'pattern', 'path']
+function commandOf(input: unknown): string {
+  const fields = (input ?? {}) as Record<string, unknown>
+  const named = SHOWN_FIELDS.map((f) => fields[f]).find((v) => typeof v === 'string')
+  return typeof named === 'string' ? named : (JSON.stringify(input) ?? '')
+}
+
+// As the terminal's own second answer: the rules and folders, and a change of mode only where the suggestion holds nothing else.
+export function appliedOf(suggestions: readonly Update[] | undefined): Updates {
+  const all = [...(suggestions ?? [])]
+  const others = all.filter((s) => s.type !== 'setMode')
+  return others.length ? others : all
+}
+
+const WHERE: Record<string, string> = {
+  session: 'für diese Sitzung',
+  cliArg: 'für diese Sitzung',
+  localSettings: 'für dieses Projekt',
+  projectSettings: 'für dieses Projekt, mit allen geteilt',
+  userSettings: 'für alle Projekte',
+}
+const MODES: Record<string, string> = {
+  acceptEdits: 'Dateiänderungen und übliche Dateibefehle automatisch erlauben',
+  auto: 'in den Auto-Modus wechseln',
+  plan: 'in den Plan-Modus wechseln',
+  default: 'in den Standardmodus wechseln',
+  dontAsk: 'nicht mehr fragen und nicht Erlaubtes ablehnen',
+  bypassPermissions: 'alle Freigaben überspringen',
+}
+const RULES: Record<string, string> = { allow: 'nicht mehr fragen bei', deny: 'immer ablehnen', ask: 'immer fragen bei' }
+const ruleText = (r: { toolName: string; ruleContent?: string }): string =>
+  r.ruleContent === undefined ? r.toolName : r.toolName === 'Bash' ? r.ruleContent : `${r.toolName}(${r.ruleContent})`
+
+function whatOf(update: Update): string {
+  const rules = 'rules' in update ? update.rules.map(ruleText).join(', ') : ''
+  const folders = 'directories' in update ? update.directories.join(', ') : ''
+  if (update.type === 'addRules') return `${RULES[update.behavior] ?? update.behavior}: ${rules}`
+  if (update.type === 'replaceRules') return `Regeln ersetzen durch: ${rules}`
+  if (update.type === 'removeRules') return `Regeln entfernen: ${rules}`
+  if (update.type === 'addDirectories') return `Zugriff auf ${folders} immer erlauben`
+  if (update.type === 'removeDirectories') return `Zugriff auf ${folders} entziehen`
+  return MODES[update.mode] ?? `in den Modus ${update.mode} wechseln`
+}
+
+// What the second answer applies, in the words its label shows after "Ja, und ".
+export const ruleOf = (applied: Updates): string =>
+  applied.map((update) => `${whatOf(update)} (${WHERE[update.destination] ?? update.destination})`).join(' und ')
+
+function agentOf(id: string, type: string | undefined): string {
+  const spawned = agents.get(id)
+  if (spawned?.description) return `${spawned.description} (${spawned.type})`
+  return type ?? spawned?.type ?? 'Sub-Agent'
+}
+
+type Request = { tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }
+function approvalOf(id: string, e: Request, applied: Updates): Approval {
+  const description = (e.tool_input as Record<string, unknown> | null)?.description
+  return {
+    id,
+    tool: e.tool_name,
+    command: commandOf(e.tool_input),
+    ...(typeof description === 'string' && description ? { description } : {}),
+    ...(applied.length ? { rule: ruleOf(applied) } : {}),
+    ...(e.agent_id === undefined ? {} : { agent: agentOf(e.agent_id, e.agent_type), onScreenOnly: true as const }),
+  }
+}
+
+export function decisionOf(choice: Choice, applied: Updates, main: boolean): PermissionRequestDecision {
+  if (choice === 'reject') return main ? { behavior: 'deny', interrupt: true } : { behavior: 'deny' }
+  return choice === 'always' && applied.length ? { behavior: 'allow', updatedPermissions: applied } : { behavior: 'allow' }
+}
+
+async function askHelper($: EngineInterface, to: Helper, approval: Approval): Promise<Asked> {
+  try {
+    const answer = await $.http.fetch(`${to.url}/ask`, { method: 'POST', headers: { [TOKEN_HEADER]: to.token }, body: JSON.stringify(approval), timeoutMs: ASK_TIMEOUT_MS })
+    if (answer.ok) return JSON.parse(answer.text) as Asked
+    $.ui.log(`campfire-claude: the helper process did not hold an approval: HTTP ${answer.status}`, { to: 'debug' })
+  } catch (e) {
+    $.ui.log(`campfire-claude: the helper process did not hold an approval: ${messageOf(e)}`, { to: 'debug' })
+  }
+  return {}
+}
+
+// The chat's choice, or null where the request goes to the terminal: no helper process to ask, a sub-agent's with no chat
+// on screen, or one answered there.
+async function hold($: EngineInterface, approval: Approval, key: string, main: boolean, signal: AbortSignal): Promise<Choice | null> {
+  let release!: () => void
+  const answered = new Promise<null>((resolve) => (release = () => resolve(null)))
+  held.set(approval.id, { key, main, release })
+  if (main && lastAsk === key && !(shownAsk && held.has(shownAsk))) shownAsk = approval.id
+  signal.addEventListener('abort', release)
+  try {
+    for (;;) {
+      const to = reportTo
+      if (!to || signal.aborted) return null
+      const asked = await Promise.race([askHelper($, to, approval), answered])
+      if (asked === null) return null
+      if (typeof asked.choice === 'string' && CHOICES.has(asked.choice)) return asked.choice as Choice
+      if (asked.wait !== true) return null
+    }
+  } finally {
+    held.delete(approval.id)
+    signal.removeEventListener('abort', release)
+  }
+}
+
+function answeredInTerminal($: EngineInterface, id: string): void {
+  const request = held.get(id)
+  if (!request) return
+  request.release()
+  report($, { type: 'answered', id })
+}
+
+// The dialog the terminal draws moved on from the held request it showed: that one was allowed there.
+function dialogShown($: EngineInterface, key: string): void {
+  lastAsk = key
+  if (shownAsk && held.get(shownAsk)?.key !== key) answeredInTerminal($, shownAsk)
+  shownAsk = [...held].find(([, h]) => h.main && h.key === key)?.[0] ?? null
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -474,8 +620,12 @@ export const register: Register = (on) => {
   })
 
   on('session.state', async ($, e, next) => {
+    const answered = waiting && e.status !== 'waiting'
+    waiting = e.status === 'waiting'
     status = e.status
     states++
+    // The session stops waiting on the terminal's dialog: what it showed of the conversation's requests is answered there.
+    if (answered) for (const [id, request] of held) if (request.main) answeredInTerminal($, id)
     report($, { type: 'state', state: e.status })
     const passed = await next(e)
     drain($)
@@ -499,6 +649,28 @@ export const register: Register = (on) => {
     }
     return read.returned!
   })
+
+  // A person's own PermissionRequest hooks decide first, beneath this one.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const beneath = await next(e)
+    if (beneath.decision || PASSED_ON.has(e.tool_name) || !reportTo || failing) return beneath
+    const main = e.agent_id === undefined
+    const applied = appliedOf(e.permission_suggestions)
+    const approval = approvalOf(`a${++approvalsAsked}`, e, applied)
+    const choice = await hold($, approval, askKey(e.tool_name, e.tool_input), main, next.signal)
+    return choice ? { ...beneath, decision: decisionOf(choice, applied, main) } : beneath
+  }).catch((_$, e, next) => next(e))
+
+  on('ui.render', { component: 'Ask' }, async ($, e, next) => {
+    if (e.component === 'Ask') dialogShown($, askKey(e.props.tool, e.props.input))
+    return next(e)
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const spawned = await next(e)
+    if (spawned.agentId) agents.set(spawned.agentId, { description: e.description, type: e.subagentType })
+    return spawned
+  }).catch((_$, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && mainTurn === e.turnId) mainTurn = null

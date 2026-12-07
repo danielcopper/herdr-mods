@@ -16,7 +16,9 @@
 // "steer" (into the running answer, or a turn of its own while the session
 // is idle) or "queue" (to wait until the session is idle); sent to the steer
 // lane, a queued message leaves the queue. POST /stop {} stops the running
-// answer. POST /take-back { id } and POST /discard { id } take a queued,
+// answer. POST /reply { id, choice } answers an approval with one of its
+// choices: "once", "always" (only where it names a rule) or "reject";
+// 409 { error } where it is no longer open. POST /take-back { id } and POST /discard { id } take a queued,
 // failed or returned message out of what the helper holds, the chat putting
 // its text back into the text field or dropping it. The helper hands each
 // to the Claude Code mod as a line on stdout,
@@ -33,6 +35,17 @@
 // again or whose take-out is under way, to a /take-back or /discard of an id
 // it holds no queued, failed or returned message of, and to one of a message
 // whose take-out is under way.
+//
+// POST /ask { id, tool, command, description?, rule?, agent?, onScreenOnly? }
+// is the Claude Code mod holding an approval for the chat: the helper serves
+// it until the request is answered, with { choice } once the chat replies,
+// { gone: true } once the mod reports it "answered" in the terminal,
+// { release: true } for one onScreenOnly where no chat has said it is on
+// screen (the header x-campfire-on-screen: 1 on its read) for 3 s since the
+// later of the request's arrival and the last such read, or { wait: true }
+// after 9 minutes, short of the mod's ten-minute fetch, which the mod asks
+// again with the same id within 5 s. A request whose connection closes
+// unanswered is withdrawn.
 //
 // GET /conversation answers { version, capabilities: { verbs, lanes }, rows:
 // [{ id, kind, text, command? }], live: { connected, state, answering, rows } }.
@@ -57,7 +70,9 @@
 // with its reason), or held when the terminal's conversation changed
 // ("returned", for the chat to take back); and unstopped, the reason the last
 // stop asked for did not stop the running answer, while the session is not
-// idle, until a turn ends or the next stop is asked for.
+// idle, until a turn ends or the next stop is asked for; and, where there are
+// any, approvals: [{ id, tool, command, description?, rule?, agent?, choices }],
+// the open ones in the order they came.
 // Where it cannot read the transcript, 500 { error }, the error also on
 // stderr.
 
@@ -368,7 +383,7 @@ const TAKING_OUT = "campfire-claude nimmt sie gerade heraus";
 const NOT_THERE = "der Helper-Prozess hält sie nicht";
 const HOLD_MS = 5000;
 const LEFT = new Set(["taken-out", "went"]);
-const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] };
+const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard", "reply"], lanes: ["steer", "queue"] };
 const LANES = new Set(CAPABILITIES.lanes);
 const userIds = (rows) => new Set(rows.filter((r) => r.kind === "user").map((r) => r.id));
 const isText = (v) => typeof v === "string";
@@ -625,6 +640,108 @@ class Live {
   }
 }
 
+const CHOICES = ["once", "always", "reject"];
+const NOT_OPEN = "die Anfrage ist nicht mehr offen";
+const ASK_WAIT_MS = 9 * 60 * 1000;
+const ASK_AGAIN_MS = 5000;
+const SCREEN_MS = 3000;
+const ON_SCREEN_HEADER = "x-campfire-on-screen";
+const isOptionalText = (v) => v === undefined || isText(v);
+
+function approvalOf(body) {
+  let asked;
+  try {
+    asked = JSON.parse(body);
+  } catch {
+    asked = null;
+  }
+  const { id, tool, command, description, rule, agent, onScreenOnly } = asked ?? {};
+  const shaped = isText(id) && MESSAGE_ID.test(id) && isText(tool) && tool !== "" && isText(command) && [description, rule, agent].every(isOptionalText);
+  if (!shaped || (onScreenOnly !== undefined && typeof onScreenOnly !== "boolean")) throw refused(400, "no approval");
+  const shown = Object.fromEntries(Object.entries({ description, rule, agent }).filter(([, v]) => v));
+  return { id, tool, command, ...shown, choices: rule ? CHOICES : CHOICES.filter((c) => c !== "always"), onScreenOnly: onScreenOnly === true };
+}
+
+// The approvals the Claude Code mod holds, each answered once: to the waiting
+// request, or, between its requests, to the next one with its id.
+class Approvals {
+  open = new Map();
+  screenAt = -Infinity;
+
+  ask(approval, waiter, now) {
+    let entry = this.open.get(approval.id);
+    if (!entry) {
+      entry = { approval, at: now, waiter: null, answer: null, timer: null, screen: null };
+      this.open.set(approval.id, entry);
+      if (approval.onScreenOnly) this.watchScreen(entry);
+    }
+    if (entry.answer) {
+      waiter(entry.answer);
+      this.drop(approval.id);
+      return null;
+    }
+    entry.waiter?.({ wait: true });
+    entry.waiter = waiter;
+    this.arm(entry, ASK_WAIT_MS, () => {
+      entry.waiter?.({ wait: true });
+      entry.waiter = null;
+      this.arm(entry, ASK_AGAIN_MS, () => this.drop(approval.id));
+    });
+    return entry;
+  }
+
+  arm(entry, ms, fn) {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(fn, ms);
+  }
+
+  watchScreen(entry) {
+    const due = Math.max(entry.at, this.screenAt) + SCREEN_MS - Date.now();
+    if (due > 0) entry.screen = setTimeout(() => this.watchScreen(entry), due);
+    else this.settle(entry.approval.id, { release: true });
+  }
+
+  seen(now) {
+    this.screenAt = now;
+  }
+
+  settle(id, answer) {
+    const entry = this.open.get(id);
+    if (!entry || entry.answer) return;
+    clearTimeout(entry.screen);
+    if (!entry.waiter) {
+      entry.answer = answer;
+      return;
+    }
+    entry.waiter(answer);
+    this.drop(id);
+  }
+
+  drop(id) {
+    const entry = this.open.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    clearTimeout(entry.screen);
+    this.open.delete(id);
+  }
+
+  withdrawn(id, waiter) {
+    if (this.open.get(id)?.waiter === waiter) this.drop(id);
+  }
+
+  reply(id, choice) {
+    const entry = this.open.get(id);
+    if (!entry || entry.answer) throw refused(409, NOT_OPEN);
+    if (!entry.approval.choices.includes(choice)) throw refused(400, "no such choice");
+    this.settle(id, { choice });
+  }
+
+  state() {
+    const approvals = [...this.open.values()].filter((e) => !e.answer).map(({ approval: { onScreenOnly, ...served } }) => served);
+    return approvals.length ? { approvals } : {};
+  }
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const parts = [];
@@ -671,6 +788,7 @@ const tell = (command, what) => process.stdout.write(`campfire-helper: ${command
 function serve(transcript, token) {
   const saved = savedRows(transcript);
   const live = new Live();
+  const approvals = new Approvals();
   let served = { seen: null, changes: 0, version: 0 };
   // One request at a time: a report and a read of the transcript both change what is served.
   let queue = Promise.resolve();
@@ -681,7 +799,8 @@ function serve(transcript, token) {
     live.settle(rows);
     if (seen !== served.seen || live.changes !== served.changes) served = { seen, changes: live.changes, version: served.version + 1 };
     const { version } = served;
-    return asked === version ? { version, capabilities: CAPABILITIES, live: live.state() } : { version, capabilities: CAPABILITIES, rows: live.rows(rows), live: live.state() };
+    const now = { ...live.state(), ...approvals.state() };
+    return asked === version ? { version, capabilities: CAPABILITIES, live: now } : { version, capabilities: CAPABILITIES, rows: live.rows(rows), live: now };
   };
   const report = async (body) => {
     const { seq, events } = reportOf(body);
@@ -690,6 +809,7 @@ function serve(transcript, token) {
       await events.reduce(
         (before, e) =>
           before.then(async () => {
+            if (e?.type === "answered" && isText(e.id)) return void approvals.settle(e.id, { gone: true });
             const needsRows = e?.type === "turn" || e?.type === "text" || e?.type === "thinking" || (e?.type === "hello" && Array.isArray(e.queued));
             live.take(e, needsRows ? (await saved()).rows : []);
           }),
@@ -729,6 +849,18 @@ function serve(transcript, token) {
     });
     return { later: Promise.race([entry.done, late]).finally(() => clearTimeout(timer)) };
   };
+  const reply = async (body) => {
+    const { id, choice } = askedOf(body);
+    approvals.reply(id, choice);
+  };
+  const ask = (req, res, answer, failed) =>
+    void readBody(req)
+      .then((body) => {
+        const approval = approvalOf(body);
+        const waiter = (said) => answer(200, said);
+        if (approvals.ask(approval, waiter, Date.now())) res.on("close", () => res.writableEnded || approvals.withdrawn(approval.id, waiter));
+      })
+      .catch(failed);
 
   return createServer((req, res) => {
     const answer = (status, body) => {
@@ -749,6 +881,7 @@ function serve(transcript, token) {
     const asked = (path, method, query = []) =>
       req.method === method && url.pathname === path && [...url.searchParams.keys()].every((k) => query.includes(k)) && holds(req.headers[TOKEN_HEADER], token);
     if (asked("/conversation", "GET", ["version"])) {
+      if (req.headers[ON_SCREEN_HEADER] === "1") approvals.seen(Date.now());
       const version = /^\d+$/.test(url.searchParams.get("version") ?? "") ? Number(url.searchParams.get("version")) : null;
       return void inTurn(() => conversation(version).then((body) => answer(200, body), failed));
     }
@@ -762,6 +895,8 @@ function serve(transcript, token) {
     if (asked("/send", "POST")) return posted(send);
     if (asked("/take-back", "POST")) return posted(takeOut("take-back"));
     if (asked("/discard", "POST")) return posted(takeOut("discard"));
+    if (asked("/reply", "POST")) return posted(reply);
+    if (asked("/ask", "POST")) return ask(req, res, answer, failed);
     if (asked("/stop", "POST")) {
       return posted(async () => {
         live.stopping();
