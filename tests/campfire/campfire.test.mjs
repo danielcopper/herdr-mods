@@ -2688,7 +2688,7 @@ test("a chat herdr draws says with each read that it is on screen; one herdr has
   assert.equal(onScreen(host.calls.at(-1)), null);
 });
 
-test("a chat that could not draw a request does not say it is on screen: not while the conversation is out of reach, nor where the helper process takes no reply", async () => {
+test("a chat that could not draw a request does not say it is on screen: not while the conversation is out of reach, nor while it loads a new helper process's conversation, nor where the helper process takes no reply", async () => {
   const onScreen = (call) => call.options.headers["x-campfire-on-screen"] ?? null;
   const lost = await liveChat({}, openWith([FOLDER.served]));
   await lost.cx.tick();
@@ -2696,6 +2696,12 @@ test("a chat that could not draw a request does not say it is on screen: not whi
   lost.view.render();
   await lost.cx.tick();
   assert.equal(onScreen(lost.host.calls.at(-1)), null);
+  const moved = await liveChat({}, openWith([FOLDER.served]));
+  moved.view.render();
+  moved.host.terminalList[0].labels[LABEL] = OTHER;
+  await moved.cx.tick();
+  assert.equal(asked(moved.host.calls.at(-1)), askOf(OTHER));
+  assert.equal(onScreen(moved.host.calls.at(-1)), null);
   const unoffered = await liveChat({}, openWith([FOLDER.served], { capabilities: { ...APPROVALS.open.capabilities, verbs: ["send", "stop"] } }));
   unoffered.view.render();
   await unoffered.cx.tick();

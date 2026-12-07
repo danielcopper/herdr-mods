@@ -1240,15 +1240,19 @@ test("the second answer applies the suggestion's rules and folders and leaves ou
   expect(await result).toEqual({ decision: plain.decisions.once })
 })
 
-test("a sub-agent's request names the agent by the description of the Agent call that started it, with its type, as the session lists it, by its type alone where the session does not, and is held only while a chat is on screen; refused, the agent goes on", async ($, on) => {
+test("a sub-agent's request names the agent by the description of the Agent call that started it, with its type, as the session lists it among its agents, by its type alone where the session does not list it, and is held only while a chat is on screen; refused, the agent goes on", async ($, on) => {
   const { folder } = APPROVALS
+  const another = { id: 'agent-other', description: 'Andere Aufgabe', type: 'Explore', status: 'running' }
   const listed = { now: [] as unknown[] }
   const engine = await chatting($, on, { status: { now: 'busy' }, agents: () => ({ value: listed.now }) })
-  const unseen = await requested($, engine, folder.request)
-  expect(unseen.ask!.body.agent).toBe('general-purpose')
-  await answered(engine, unseen.ask, { release: true })
-  expect(await unseen.result).toEqual({})
-  listed.now = [folder.agent]
+  for (const others of [[], [another]]) {
+    listed.now = others
+    const unseen = await requested($, engine, folder.request)
+    expect(unseen.ask!.body.agent).toBe('general-purpose')
+    await answered(engine, unseen.ask, { release: true })
+    expect(await unseen.result).toEqual({})
+  }
+  listed.now = [another, folder.agent]
   const { result, ask } = await requested($, engine, folder.request)
   expect(withoutId(ask!.body)).toEqual(withoutId(folder.asked))
   await answered(engine, ask, { choice: 'reject' })
