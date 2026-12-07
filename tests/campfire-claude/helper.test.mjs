@@ -636,10 +636,10 @@ test("the helper process takes a message only with its token, an id, some text a
   assert.deepEqual(ask(address, { path: "/send", body: { id: waiting.id, text: " \n ", lane: "queue" } }), { status: 400, body: { error: "no text in the message" } });
   for (const lane of [undefined, "now", "later"]) assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane } }), { status: 400, body: { error: "no lane" } });
   assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 200, body: {} });
-  assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 409, body: { error: `message ${waiting.id} is sent already` } });
-  assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 409, body: { error: `message ${waiting.id} is sent already` } });
+  assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 409, body: { error: "sie ist schon gesendet" } });
+  assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 409, body: { error: "sie ist schon gesendet" } });
   report(address, [{ type: "hello", state: "busy" }, { type: "queued", id: waiting.id }]);
-  assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 409, body: { error: `message ${waiting.id} is sent already` } });
+  assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 409, body: { error: "sie ist schon gesendet" } });
   assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 200, body: {} });
   await until("the commands on stdout", () => commandsOf(helper).length === 2);
   assert.deepEqual(commandsOf(helper), [`campfire-helper: send ${JSON.stringify(toQueue(waiting))}`, `campfire-helper: send ${JSON.stringify({ ...waiting, lane: "steer" })}`]);
@@ -698,7 +698,7 @@ test("a take-out the mod does not answer within 5 seconds is answered 504, a sec
   queuedAt(address, waiting);
   const back = askLater(address, takeBack.asked);
   await until("the take-back on stdout", () => commandsOf(helper).length === 2);
-  assert.deepEqual(ask(address, { path: "/discard", body: { id: waiting.id } }), { status: 409, body: { error: `message ${waiting.id} is being taken out already` } });
+  assert.deepEqual(ask(address, { path: "/discard", body: { id: waiting.id } }), { status: 409, body: { error: "campfire-claude nimmt sie gerade heraus" } });
   assert.deepEqual(await back, { status: 504, body: { error: "campfire-claude hat nicht geantwortet" } });
   assert.deepEqual(get(address).body.live.messages, [{ ...waiting, state: "queued" }]);
   report(address, takeBack.reported);
@@ -756,7 +756,7 @@ test('"Jetzt senden" for a message whose take-out is under way is refused, so no
   queuedAt(address, waiting);
   const back = askLater(address, takeBack.asked);
   await until("the take-back on stdout", () => commandsOf(helper).length === 2);
-  assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 409, body: { error: `message ${waiting.id} is being taken out` } });
+  assert.deepEqual(ask(address, { path: "/send", body: { ...waiting, lane: "steer" } }), { status: 409, body: { error: "campfire-claude nimmt sie gerade heraus" } });
   report(address, takeBack.reported);
   assert.deepEqual(await back, { status: 200, body: {} });
   const { live } = get(address).body;
@@ -791,7 +791,7 @@ test("a failed message the chat takes back or discards leaves what the helper pr
   assert.deepEqual(ask(address, { path: "/discard", body: { id: sent.id } }), { status: 200, body: {} });
   assert.equal(get(address).body.live.messages, undefined);
   for (const path of ["/take-back", "/discard"]) {
-    assert.deepEqual(ask(address, { path, body: { id: waiting.id } }), { status: 409, body: { error: `no queued, failed or returned message ${waiting.id}` } });
+    assert.deepEqual(ask(address, { path, body: { id: waiting.id } }), { status: 409, body: { error: "der Helper-Prozess hält sie nicht" } });
     assert.deepEqual(ask(address, { path, body: { id: "m 1" } }), { status: 400, body: { error: "no message id" } });
   }
   assert.deepEqual(ask(address, { path: "/send", body: toQueue(waiting) }), { status: 200, body: {} });

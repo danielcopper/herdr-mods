@@ -363,6 +363,9 @@ const MESSAGE_EVENTS = new Set(["queued", "sent", "unsent"]);
 const SHOWN_MESSAGES = new Set(["queued", "failed", "returned"]);
 const NOT_HELD = "campfire-claude hält sie nicht mehr";
 const NO_ANSWER = "campfire-claude hat nicht geantwortet";
+const SENT_ALREADY = "sie ist schon gesendet";
+const TAKING_OUT = "campfire-claude nimmt sie gerade heraus";
+const NOT_THERE = "der Helper-Prozess hält sie nicht";
 const HOLD_MS = 5000;
 const LEFT = new Set(["taken-out", "went"]);
 const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] };
@@ -693,8 +696,8 @@ function serve(transcript, token) {
     const { id, text, lane } = askedOf(body);
     if (typeof text !== "string" || !text.trim()) throw refused(400, "no text in the message");
     if (!LANES.has(lane)) throw refused(400, "no lane");
-    if (live.leaving.has(id)) throw refused(409, `message ${id} is being taken out`);
-    if (!live.send(id, text, lane, (await saved()).rows)) throw refused(409, `message ${id} is sent already`);
+    if (live.leaving.has(id)) throw refused(409, TAKING_OUT);
+    if (!live.send(id, text, lane, (await saved()).rows)) throw refused(409, SENT_ALREADY);
     tell("send", { id, text, lane });
   };
   const takeOut = (verb) => async (body) => {
@@ -702,11 +705,11 @@ function serve(transcript, token) {
     const state = live.messages.get(id)?.state;
     if (state === "sending" || state === "sent" || live.delivered.has(id)) return { went: true };
     if (state !== "queued") {
-      if (live.takeOut(id) === null) throw refused(409, `no queued, failed or returned message ${id}`);
+      if (live.takeOut(id) === null) throw refused(409, NOT_THERE);
       return {};
     }
     const entry = live.leave(id, verb);
-    if (!entry) throw refused(409, `message ${id} is being taken out already`);
+    if (!entry) throw refused(409, TAKING_OUT);
     tell(verb, { id });
     let timer;
     const late = new Promise((_, reject) => {

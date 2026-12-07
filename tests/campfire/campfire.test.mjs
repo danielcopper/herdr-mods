@@ -1923,8 +1923,8 @@ test('"Jetzt senden" for a waiting message the helper process refuses leaves tha
   await polled(live, SENT_MESSAGES.served.queued);
   click(view, cx, `campfire-message-${id}-send`);
   await settle();
-  await answerAt(host, "/send", { status: 409, body: JSON.stringify({ error: `message ${id} is sent already` }) });
-  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), `Nicht jetzt gesendet: message ${id} is sent already`);
+  await answerAt(host, "/send", { status: 409, body: JSON.stringify({ error: "sie ist schon gesendet" }) });
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht jetzt gesendet: sie ist schon gesendet");
   assert.equal(findAll(view.render(), (e) => /^campfire-message-[^-]+$/.test(e.with.id?.[0] ?? "")).length, 1);
   assert.equal(textOf(byId(view.render(), `campfire-message-${id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt sendenZurück ins FeldVerwerfen`);
   assert.ok(!shown(view).includes(WAITING_MESSAGE.text));
@@ -1969,9 +1969,9 @@ test('"Zurück ins Feld" takes a queued or failed message out of what campfire-c
   click(view, cx, `campfire-message-${other.id}-discard`);
   await settle();
   assert.deepEqual(posted(host).at(-1), ["/discard", { id: other.id }]);
-  await answerAt(host, "/discard", { status: 409, body: JSON.stringify({ error: "no queued, failed or returned message m-other" }) });
+  await answerAt(host, "/discard", { status: 409, body: JSON.stringify({ error: "der Helper-Prozess hält sie nicht" }) });
   assert.ok(byId(view.render(), `campfire-message-${other.id}`));
-  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: no queued, failed or returned message m-other");
+  assert.equal(textOf(byId(view.render(), "campfire-field-problem")), "Nicht aus der Warteschlange genommen: der Helper-Prozess hält sie nicht");
   click(view, cx, `campfire-message-${other.id}-discard`);
   await settle();
   await answerAt(host, "/discard");
