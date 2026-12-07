@@ -333,7 +333,7 @@ export class Field {
       .children(buttons.map((b) => b.flex_none()));
   }
 
-  draw(t, column, padding, approval) {
+  draw(t, column, padding, approvalRows) {
     const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
@@ -361,7 +361,7 @@ export class Field {
     const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
-        .children(approval)
+        .children(approvalRows)
         .children(above.map((m) => this.message(m, t)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(row));

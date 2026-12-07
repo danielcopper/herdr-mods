@@ -578,7 +578,7 @@ export class Field {
       .children(buttons.map((b) => b.flex_none()));
   }
 
-  draw(t, column, padding, approval) {
+  draw(t, column, padding, approvalRows) {
     const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
@@ -606,7 +606,7 @@ export class Field {
     const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
       .child(v_flex().w_full().max_w(column).gap(8)
-        .children(approval)
+        .children(approvalRows)
         .children(above.map((m) => this.message(m, t)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .child(row));
@@ -716,7 +716,7 @@ export class Approvals {
     if (!approval) return problem;
     const count = this.open().length;
     const head = [approval.tool, approval.agent && APPROVAL_TEXT.from(approval.agent), count > 1 && APPROVAL_TEXT.place(1, count)].filter(Boolean).join(" · ");
-    const input = v_flex().id("campfire-approval-input").w_full().gap(6).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scrollbar()
+    const input = v_flex().id(`campfire-approval-input-${approval.id}`).w_full().gap(6).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scrollbar()
       .child(div().id("campfire-approval-command").text_size(13).text_color(t.foreground).child(approval.command))
       .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").text_size(12.5).text_color(t.muted).child(approval.description)))
       .children((approval.fields ?? []).map(({ name, text }, i) => v_flex().id(`campfire-approval-field-${i}`).gap(2)

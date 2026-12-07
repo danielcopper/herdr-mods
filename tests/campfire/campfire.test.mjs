@@ -2543,13 +2543,13 @@ test("a request without a suggested rule offers no second answer, also where a h
 
 test("a request shows all it would allow: the file an edit changes with its old and new text in full below it, each under its field's name, in an area that scrolls where long and cuts nothing; another tool's whole input", async () => {
   const { view } = await liveChat({}, openWith([REPLACE.served]));
-  const input = byId(approvalBox(view), "campfire-approval-input");
+  const input = byId(approvalBox(view), `campfire-approval-input-${REPLACE.served.id}`);
   assert.deepEqual([input.with.max_h, input.with.overflow_y_scrollbar], [[chat.APPROVAL_INPUT_HEIGHT], []]);
   assert.equal(textOf(byId(input, "campfire-approval-command")), REPLACE.served.command);
   assert.deepEqual(REPLACE.served.fields.map((_, i) => byId(input, `campfire-approval-field-${i}`).kids.map(textOf)), REPLACE.served.fields.map(({ name, text }) => [name, text]));
   assert.deepEqual(findAll(input, (e) => "truncate" in e.with || "line_clamp" in e.with), []);
   const other = await liveChat({}, openWith([OTHER_TOOL.served]));
-  assert.equal(textOf(byId(approvalBox(other.view), "campfire-approval-command")), OTHER_TOOL.served.command);
+  assert.equal(textOf(byId(byId(approvalBox(other.view), `campfire-approval-input-${OTHER_TOOL.served.id}`), "campfire-approval-command")), OTHER_TOOL.served.command);
   assert.equal(byId(approvalBox(other.view), "campfire-approval-field-0"), null);
 });
 
