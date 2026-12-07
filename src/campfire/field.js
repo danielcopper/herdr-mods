@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
+import { Stopper } from "./stopper.js";
 import { button } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
@@ -63,6 +64,7 @@ export class Field {
     this.served = [];
     this.unstopped = "";
     this.answering = false;
+    this.stopper = new Stopper(chat, () => this.answering);
     this.gone = new Set();
     this.returning = new Set();
     this.reclaimed = new Set();
@@ -209,7 +211,7 @@ export class Field {
           texts.push(m.text);
         }
       }
-      const stop = stopping ? await this.chat.tell(VERBS.stop, {}) : { ok: true };
+      const stop = stopping ? await this.stopper.stop(cx) : { ok: true };
       if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
       const together = joined([...texts, text]);
       if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
@@ -257,7 +259,7 @@ export class Field {
 
   stop(cx) {
     cx.spawn(async (cx) => {
-      const told = await this.chat.tell(VERBS.stop, {});
+      const told = await this.stopper.stop(cx);
       this.problem = told.ok ? "" : FIELD_TEXT.notStopped(told.reason);
       this.chat.told(cx);
     });

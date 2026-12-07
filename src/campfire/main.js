@@ -14,6 +14,7 @@ import { reveal, scrolledOffset, spanStarts } from "../../lib/spans.js";
 export * from "./keeper.js";
 export * from "./swap.js";
 export * from "./field.js";
+export * from "./stopper.js";
 
 export const COLUMN = 760;
 export const LIST_PADDING = 24;

@@ -2,7 +2,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { Scrollbar, TextView, Textarea, TextareaState, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme } from "herdr";
+import { agents, appHome, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme } from "herdr";
 
 // ==== src/campfire/terminals.js ====
 
@@ -114,6 +114,57 @@ export async function askHelper(address, version = null) {
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 export const freshId = (prefix) => `${prefix}${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
+
+// ==== src/campfire/stopper.js ====
+
+export const STOP_CHECK_MS = 100;
+export const STOP_CHECKS = 30;
+export const STOP_REPEAT_MS = 1000;
+export const STOP_TEXT = {
+  running: `die Sitzung arbeitet nach ${(STOP_CHECKS * STOP_CHECK_MS) / 1000} s noch`,
+};
+
+const RUNNING = new Set(["working", "blocked"]);
+
+// Escape is the person's own Stop: unlike $.turn.abort it also ends a Code Mode script that outlives the turn, and the
+// dialog that script raised.
+export class Stopper {
+  constructor(chat, answering) {
+    this.chat = chat;
+    this.answering = answering;
+    this.last = null;
+  }
+
+  status() {
+    return agents().find((a) => a.address === this.chat.terminal)?.status ?? null;
+  }
+
+  running() {
+    const status = this.status();
+    return status === null ? this.answering() : RUNNING.has(status);
+  }
+
+  async stop(cx) {
+    const terminal = this.chat.terminal;
+    if (!terminal || !onThisMachine(terminal)) return this.chat.tell(VERBS.stop, {});
+    // At an idle prompt a second Escape within about half a second opens Rewind or clears the prompt.
+    if (!this.running()) return { ok: true };
+    const status = this.status();
+    if (this.last?.status === status && Date.now() - this.last.at < STOP_REPEAT_MS) return { ok: true };
+    const press = { status, at: Date.now() };
+    this.last = press;
+    const pressed = await hc(["keys", terminal, "esc"]).then((ran) => ran.code === 0, () => false);
+    if (!pressed) {
+      if (this.last === press) this.last = null;
+      return this.chat.tell(VERBS.stop, {});
+    }
+    for (let i = 0; i < STOP_CHECKS; i++) {
+      if (!this.running()) return { ok: true };
+      await cx.sleep(STOP_CHECK_MS);
+    }
+    return this.running() ? { ok: false, reason: STOP_TEXT.running } : { ok: true };
+  }
+}
 
 // ==== lib/button.js ====
 
@@ -241,6 +292,7 @@ export class Field {
     this.served = [];
     this.unstopped = "";
     this.answering = false;
+    this.stopper = new Stopper(chat, () => this.answering);
     this.gone = new Set();
     this.returning = new Set();
     this.reclaimed = new Set();
@@ -387,7 +439,7 @@ export class Field {
           texts.push(m.text);
         }
       }
-      const stop = stopping ? await this.chat.tell(VERBS.stop, {}) : { ok: true };
+      const stop = stopping ? await this.stopper.stop(cx) : { ok: true };
       if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
       const together = joined([...texts, text]);
       if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
@@ -435,7 +487,7 @@ export class Field {
 
   stop(cx) {
     cx.spawn(async (cx) => {
-      const told = await this.chat.tell(VERBS.stop, {});
+      const told = await this.stopper.stop(cx);
       this.problem = told.ok ? "" : FIELD_TEXT.notStopped(told.reason);
       this.chat.told(cx);
     });
