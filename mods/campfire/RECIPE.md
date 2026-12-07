@@ -131,16 +131,19 @@ shows; a chat the swap opens shows the chat.
   label stays, and the chat that comes back with herdr serves the terminal's next session. A chat whose terminal's pane
   is gone (its program ended, or it was killed) closes itself, so no hidden pane stays behind.
 - In the text field, Enter sends the text as it is to the steer lane and empties the field: into the running answer,
-  after the tool calls under way, or as a turn of its own while the session is idle. Ctrl+X Enter or Alt+Enter (pi's
-  key) sends it to the queue lane: campfire-claude holds it until the session is idle. Ctrl+Enter sends now, as Claude
-  Code's `chat:sendNow`: the queued messages leave campfire-claude's queue, the running answer stops, and their texts
-  and the field's go to the session as one message once it has stopped (offered only where the helper names `stop`,
-  `send` and the queue lane; Claude Code's move of backgroundable work to the background has no counterpart).
+  after the tool calls under way, or as a turn of its own while the session is idle. Ctrl+X, then Enter, or Alt+Enter
+  (pi's key) sends it to the queue lane: campfire-claude holds it until the session is idle. After Ctrl+X a line above
+  the field says that Enter now queues and Esc cancels, until Enter, Esc or another key, which then does what it does;
+  there is no time limit. Ctrl+X with text selected cuts it, as the field's own Ctrl+X does. Ctrl+Enter sends now, as
+  Claude Code's `chat:sendNow`: the queued messages leave campfire-claude's queue, the running answer stops, and their
+  texts and the field's go to the session as one message once it has stopped (offered only where the helper names
+  `stop`, `send` and the queue lane; Claude Code's move of backgroundable work to the background has no counterpart).
   Shift+Enter adds a line. The up arrow in an empty field brings back your last message, again the one before, and the
   down arrow the later ones and the empty field; slash commands and shell commands (`!`) are left out, and once the text
-  brought back is changed the arrows move the cursor again. Esc gives the keyboard to the conversation, where the up and
-  down arrows, Page Up and Down, Home and End scroll it; scrolled up, it stays where it is as text arrives. When herdr
-  gives the chat's pane the keyboard (`"focusable": true` in `mod.json`), the field takes it.
+  brought back is changed the arrows move the cursor again. Esc gives the keyboard to the conversation (after Ctrl+X it
+  only cancels that), where the up and down arrows, Page Up and Down, Home and End scroll it; scrolled up, it stays
+  where it is as text arrives. When herdr gives the chat's pane the keyboard (`"focusable": true` in `mod.json`), the
+  field takes it.
 - The chat speaks to the helper process in the verbs of one protocol for every agent
   (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`), the token in `x-campfire-token`: `POST /send` with an
   id the chat makes, the text and the lane (`steer` or `queue`), `POST /stop`, and `POST /take-back` and `POST /discard`
@@ -186,8 +189,9 @@ shows; a chat the swap opens shows the chat.
   measured off screen, `TextView.markdown` for the answers, `image` for the fire, `Textarea` for the text field with its
   keys bound by `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`,
   `focused` (the overlay copy, and a chat after it hid a pane), `props`, `settings` (the zoom), `theme`, `appHome`,
-  `home`, `readTextFile` (the settings file), `exec` and `hc` (below), `run` (`pane.focus`, `pane.split`, `pane.close`),
-  `notify`, `closeOverlay`, `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
+  `home`, `readTextFile` (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field),
+  `exec` and `hc` (below), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`, `checking` (no
+  layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
   `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
@@ -218,14 +222,16 @@ shows; a chat the swap opens shows the chat.
   missing. Covering the tab's work area through a layout stack instead is issue #97.
 - `focused()` in the copy `mod.open` opens is taken to name the pane focused before it opened (not yet seen on a
   device).
-- The field's Enter, Ctrl+X Enter, Alt+Enter, Ctrl+Enter, Esc and arrow keys are the chat's bindings; a load of herdr's
+- The field's Enter, Ctrl+X, Alt+Enter, Ctrl+Enter, Esc and arrow keys are the chat's bindings; a load of herdr's
   `keys.json` drops them. herdr's own Enter then puts a line break in the field first: the chat takes it back, binds its
   keys again and sends; where it cannot tell the line break from the rest of the text, it asks for Enter once more. A
   line above the field says when herdr bound fewer than all of the field's keys, until it binds them all. herdr's
   textarea reports Ctrl+Enter apart from Enter (`secondary`); with the bindings dropped, Ctrl+X cuts and the Enter after
   it steers.
-- Ctrl+X Enter is a two-key binding: gpui holds a Ctrl+X for one second while the Enter may follow, then cuts the
-  selection, as its text input binds Ctrl+X. herdr's own keys (`keys.json`) bind no Ctrl+X and no Alt+Enter by default.
+- The chat binds Ctrl+X alone, not the two-key Ctrl+X Enter: the textarea's own Ctrl+X cut no longer runs, so the chat
+  cuts a selection itself (`selected_range`, `cx.write_to_clipboard` and `replace` of herdr's textarea). A key the
+  field's own bindings take (Backspace, the arrow keys) reaches no handler of the chat as it goes down, so it ends a
+  Ctrl+X when it is let go. herdr's own keys (`keys.json`) bind no Ctrl+X and no Alt+Enter by default.
 - An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the
   messages, not through its lines; a change to it gives them back to the cursor.
 - herdr's list scrolls to an item, not by pixels: each arrow key brings the next item's top to the top of the list.
@@ -245,7 +251,7 @@ shows; a chat the swap opens shows the chat.
 - A real Claude Code session is unharmed after its terminal was hidden and shown again: an answer that runs on while
   hidden is whole in the terminal afterwards.
 - A message with several lines, quotes and special characters, sent from the text field, arrives unchanged in a real
-  session; one sent with Enter while the session works reaches the running answer; one sent with Ctrl+X Enter or
+  session; one sent with Enter while the session works reaches the running answer; one sent with Ctrl+X, then Enter, or
   Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer;
   "Stopp" ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter stops the
   answer and sends the queued messages and the field's text as one.

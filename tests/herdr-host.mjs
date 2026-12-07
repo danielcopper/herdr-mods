@@ -170,7 +170,8 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 // every-timers of `watchMs`, then what they queued), and a sleep ends when
 // it calls wake(). bind_keys records the bindings in `bound` and gives what
 // `bindKeys` (by default: how many it got) gives or throws; focus_handle
-// gives what `focusHandle` gives.
+// gives what `focusHandle` gives; write_to_clipboard keeps its text in
+// `clipboard`.
 //
 // herdr's rule for a cx (gpui-kit, crates/shell/src/typings.rs,
 // AsyncContext; scope.rs, with_context): a handler (a key, a click, an
@@ -213,6 +214,9 @@ export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle =
       notify: live(() => {}),
       stop_propagation: live(() => {
         cx.stopped++;
+      }),
+      write_to_clipboard: live((text) => {
+        cx.clipboard = text;
       }),
       open_url: live((url) => {
         (cx.opened ??= []).push(url);

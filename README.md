@@ -792,11 +792,12 @@ campfire is in beta: what it shows and how it behaves may still change between r
    Code's settings set `showThinkingSummaries` to `true`.
 
 What it reaches: the chat asks `127.0.0.1` with `fetch` and sends it your messages and stops, reads its settings file,
-runs `sh` to pipe requests into `hc connect` for herdr's layout document and `hc label` for the terminal's labels
-`campfire.chat` and `campfire.paired`, and runs herdr's `pane.focus`, `pane.split` and `pane.close`; campfire-claude
-runs the helper with `node`, reports to it on `127.0.0.1`, submits the chat's messages to the session and stops its
-answer, and opens and closes the chat with `herdr-app` and `hc`; the helper reads the session's transcript and runs
-herdr's `hc label` and `hc get`; [SECURITY.md](SECURITY.md) says more.
+writes the clipboard with what Ctrl+X cuts in its text field, runs `sh` to pipe requests into `hc connect` for herdr's
+layout document and `hc label` for the terminal's labels `campfire.chat` and `campfire.paired`, and runs herdr's
+`pane.focus`, `pane.split` and `pane.close`; campfire-claude runs the helper with `node`, reports to it on `127.0.0.1`,
+submits the chat's messages to the session and stops its answer, and opens and closes the chat with `herdr-app` and
+`hc`; the helper reads the session's transcript and runs herdr's `hc label` and `hc get`; [SECURITY.md](SECURITY.md)
+says more.
 
 ## Develop
 

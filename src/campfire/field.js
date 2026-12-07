@@ -11,6 +11,7 @@ export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
   send: "campfire_send",
   queue: "campfire_queue",
+  queueNext: "campfire_queue_next",
   sendNow: "campfire_send_now",
   leave: "campfire_leave_field",
   older: "campfire_recall_older",
@@ -18,7 +19,7 @@ export const FIELD_ACTIONS = {
 };
 export const FIELD_KEYS = [
   { keystroke: "enter", action: FIELD_ACTIONS.send, context: `${FIELD_CONTEXT} > Input` },
-  { keystroke: "ctrl-x enter", action: FIELD_ACTIONS.queue, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "ctrl-x", action: FIELD_ACTIONS.queueNext, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "alt-enter", action: FIELD_ACTIONS.queue, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "ctrl-enter", action: FIELD_ACTIONS.sendNow, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "escape", action: FIELD_ACTIONS.leave, context: `${FIELD_CONTEXT} > Input` },
@@ -40,7 +41,8 @@ export const FIELD_TEXT = {
   went: "Schon an Claude Code gesendet.",
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
   rebound: REBOUND,
-  notBound: (reason) => `Enter, Strg+X Enter, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
+  armed: "Strg+X: Enter reiht ein, Esc bricht ab",
+  notBound: (reason) => `Enter, Strg+X, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
 };
 export const LANES = { steer: "steer", queue: "queue" };
 
@@ -66,10 +68,11 @@ export class Field {
     this.reclaimed = new Set();
     this.problem = "";
     this.keysProblem = "";
+    this.armed = false;
     this.enter = enterFallback(this.input, {
       rebind: (cx) => this.bindKeys(cx),
-      enter: (cx) => this.send(LANES.steer, cx),
-      enterNow: (cx) => this.sendNow(cx),
+      enter: (cx) => this.pressed(FIELD_ACTIONS.send, cx),
+      enterNow: (cx) => this.pressed(FIELD_ACTIONS.sendNow, cx),
       rebound: (cx) => {
         this.problem = FIELD_TEXT.rebound;
         cx.notify();
@@ -77,6 +80,7 @@ export class Field {
       changed: (cx) => this.edited(cx),
     });
     this.input.on("submit", (e, cx) => this.enter.submit(e, cx));
+    this.input.on("blur", (_e, cx) => this.otherKey(cx));
     this.bindKeys(cx);
   }
 
@@ -87,6 +91,39 @@ export class Field {
     } catch (e) {
       this.keysProblem = FIELD_TEXT.notBound(String(e?.message ?? e));
     }
+  }
+
+  pressed(action, cx) {
+    const armed = this.armed;
+    this.armed = false;
+    if (armed) cx.notify();
+    const run = {
+      [FIELD_ACTIONS.send]: () => this.send(armed ? LANES.queue : LANES.steer, cx),
+      [FIELD_ACTIONS.queue]: () => this.send(LANES.queue, cx),
+      [FIELD_ACTIONS.queueNext]: () => this.cutOrArm(cx),
+      [FIELD_ACTIONS.sendNow]: () => this.sendNow(cx),
+      [FIELD_ACTIONS.leave]: () => armed || this.chat.leaveField(cx),
+      [FIELD_ACTIONS.older]: () => this.recall(true, cx),
+      [FIELD_ACTIONS.newer]: () => this.recall(false, cx),
+    };
+    run[action]();
+  }
+
+  // Bound alone, not as gpui's two-key Ctrl+X Enter, which gpui drops after one second.
+  cutOrArm(cx) {
+    const { start, end } = this.input.selected_range();
+    if (start === end) {
+      this.armed = true;
+      return cx.notify();
+    }
+    cx.write_to_clipboard(this.input.value().slice(start, end));
+    this.input.replace("");
+  }
+
+  otherKey(cx) {
+    if (!this.armed) return;
+    this.armed = false;
+    cx.notify();
   }
 
   setText(text) {
@@ -294,6 +331,7 @@ export class Field {
       ["campfire-field-problem", this.problem],
       ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped)],
       ["campfire-field-keys", this.keysProblem],
+      ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
     const stops = this.answering && this.offers(VERBS.stop);
@@ -302,12 +340,10 @@ export class Field {
       : sends && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
     const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
-      .on_action(FIELD_ACTIONS.send, (_e, cx) => (cx.stop_propagation(), this.send(LANES.steer, cx)))
-      .on_action(FIELD_ACTIONS.queue, (_e, cx) => (cx.stop_propagation(), this.send(LANES.queue, cx)))
-      .on_action(FIELD_ACTIONS.sendNow, (_e, cx) => (cx.stop_propagation(), this.sendNow(cx)))
-      .on_action(FIELD_ACTIONS.leave, (_e, cx) => (cx.stop_propagation(), this.chat.leaveField(cx)))
-      .on_action(FIELD_ACTIONS.older, (_e, cx) => (cx.stop_propagation(), this.recall(true, cx)))
-      .on_action(FIELD_ACTIONS.newer, (_e, cx) => (cx.stop_propagation(), this.recall(false, cx)))
+      .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => (cx.stop_propagation(), this.pressed(action, cx))), el))
+      // A key a binding takes reaches neither: the field's own (Backspace, arrows) end the Ctrl+X at their release.
+      .on_key_down((e, cx) => e.key !== "enter" && this.otherKey(cx))
+      .on_key_up((e, cx) => e.key !== "x" && this.otherKey(cx))
       .child(Textarea.new(this.input).flex_1().text_size(13.5).text_color(t.foreground));
     const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)

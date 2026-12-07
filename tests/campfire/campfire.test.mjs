@@ -55,8 +55,9 @@ const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
 // (the cursor after the text, "change" told); enter() is herdr's own Enter,
 // where no binding of the mod's took it: a line break in place of the
 // selection, the cursor after it, "change" and then "submit" told, with
-// `shift` and `secondary` (Ctrl+Enter). focus() gives it the keyboard
-// (host.keyboard "field"); set_auto_grow is recorded in `autoGrow`.
+// `shift` and `secondary` (Ctrl+Enter). replace() puts text in place of the
+// selection as typing does; focus() gives it the keyboard (host.keyboard
+// "field"), loseFocus() tells "blur"; set_auto_grow is recorded in `autoGrow`.
 function textarea(host, opts) {
   let value = "";
   let range = { start: 0, end: 0 };
@@ -75,8 +76,14 @@ function textarea(host, opts) {
       if (!(Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 0 && r.start <= r.end && r.end <= value.length)) throw new Error("token range is outside the document or empty");
       range = { ...r };
     },
+    replace: (text) => {
+      value = `${value.slice(0, range.start)}${text}${value.slice(range.end)}`;
+      range = { start: range.start + text.length, end: range.start + text.length };
+      on.change?.({}, { notify: () => {} });
+    },
     set_auto_grow: (min, max) => (area.autoGrow = [min, max]),
     focus: () => (host.keyboard = "field"),
+    loseFocus: (cx) => cx.call((own) => on.blur?.({}, own)),
     type: (text, cx) => {
       value = text;
       range = { start: text.length, end: text.length };
@@ -1629,6 +1636,14 @@ function act(view, cx, action) {
   assert.equal(cx.stopped, stopped + 1);
 }
 const click = (view, cx, id) => cx.call((own) => byId(view.render(), id).with.on_click[0]({}, own));
+const armedLine = (view) => byId(view.render(), "campfire-field-armed");
+// A key herdr hands the field's frame: no binding took it (down), or it was let go (up); whether the frame stopped it.
+function fieldKey(view, cx, handler, key) {
+  const box = byId(view.render(), "campfire-field");
+  const stopped = cx.stopped;
+  cx.call((own) => box.with[handler][0]({ key, keystroke: key, modifiers: {} }, own));
+  return cx.stopped > stopped;
+}
 const fieldContext = (view) => byId(view.render(), "campfire-field").with.key_context[0];
 // The helper's answer to the first open request to `path`.
 async function answerAt(host, path, result = ok("{}")) {
@@ -1703,13 +1718,18 @@ test("Enter while an answer runs sends the field's text to the steer lane, into 
   assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
 });
 
-test('Ctrl+X Enter queues the message: it waits above the field until the session takes it, with "Jetzt senden", "Zurück ins Feld" and "Verwerfen"; "Jetzt senden" sends it to the steer lane, into the running answer', async () => {
+test('Ctrl+X, then Enter, however long after, queues the message: a line above the field says so meanwhile; it waits above the field until the session takes it, with "Jetzt senden", "Zurück ins Feld" and "Verwerfen"; "Jetzt senden" sends it to the steer lane, into the running answer', async () => {
   const live = await liveChat();
   const { view, cx, host } = live;
-  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.action === chat.FIELD_ACTIONS.queue), { keystroke: "ctrl-x enter", action: "campfire_queue", context: "CampfireField > Input" });
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.keystroke.startsWith("ctrl-x")), { keystroke: "ctrl-x", action: "campfire_queue_next", context: "CampfireField > Input" });
   host.field.type(WAITING_MESSAGE.text, cx);
-  act(view, cx, chat.FIELD_ACTIONS.queue);
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
   await settle();
+  assert.deepEqual(posted(host), []);
+  assert.equal(textOf(armedLine(view)), "Strg+X: Enter reiht ein, Esc bricht ab");
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.equal(armedLine(view), null);
   const id = lastSentId(host);
   assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.queue.asked.body, id }]]);
   await host.answer(ok("{}"));
@@ -1725,6 +1745,64 @@ test('Ctrl+X Enter queues the message: it waits above the field until the sessio
   assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
   await polled(live, SENT_MESSAGES.served.steeredSaved);
   assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
+});
+
+test("Esc after Ctrl+X cancels it and leaves the keyboard in the field, where the next Enter sends to the steer lane", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.focus();
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  assert.equal(host.keyboard, "field");
+  assert.equal(armedLine(view), null);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
+});
+
+test("any other key after Ctrl+X cancels it and does what it does; so does the field losing the keyboard", async () => {
+  const { view, cx, host } = await liveChat();
+  const armed = () => (act(view, cx, chat.FIELD_ACTIONS.queueNext), assert.ok(armedLine(view)));
+  armed();
+  assert.equal(fieldKey(view, cx, "on_key_up", "x"), false, "the release of Ctrl+X's own key");
+  assert.ok(armedLine(view));
+  assert.equal(fieldKey(view, cx, "on_key_down", "a"), false, "the key goes on to the field");
+  assert.equal(armedLine(view), null);
+  armed();
+  fieldKey(view, cx, "on_key_up", "backspace");
+  assert.equal(armedLine(view), null, "a key the field's own bindings take, at its release");
+  armed();
+  act(view, cx, chat.FIELD_ACTIONS.older);
+  assert.equal(armedLine(view), null);
+  armed();
+  host.field.loseFocus(cx);
+  assert.equal(armedLine(view), null);
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.steer.asked.body, id: lastSentId(host) }]]);
+});
+
+test("Ctrl+X with text selected in the field cuts it, as the field's own Ctrl+X does", async () => {
+  const { view, cx, host } = await liveChat();
+  host.field.type("Hallo Welt", cx);
+  host.field.set_selected_range({ start: 0, end: 6 });
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  assert.equal(cx.clipboard, "Hallo ");
+  assert.equal(host.field.value(), "Welt");
+  assert.deepEqual(host.field.selected_range(), { start: 0, end: 0 });
+  assert.equal(armedLine(view), null);
+});
+
+test("where herdr dropped the field's keys after a Ctrl+X, the field's own Enter still queues", async () => {
+  const { view, cx, host } = await liveChat();
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  host.field.type(WAITING_MESSAGE.text, cx);
+  assert.equal(fieldKey(view, cx, "on_key_down", "enter"), false);
+  host.field.enter(cx);
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", WAITING_MESSAGE.text, "queue"]]);
+  assert.equal(armedLine(view), null);
 });
 
 test("Alt+Enter, pi's key, queues the message too, with no timing to keep", async () => {
@@ -2025,7 +2103,7 @@ test('a message whose sending failed in the chat goes back into the field with "
   for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
 });
 
-test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane, Ctrl+X Enter sends nothing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stopp"; without the queue lane, Alt+Enter and Ctrl+X Enter send nothing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
   const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
   assert.ok(capabilities);
   const live = await liveChat({}, bare);
@@ -2037,6 +2115,8 @@ test('the chat offers only the verbs and lanes the helper process names: without
   assert.equal(textOf(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`)), `Wartet${WAITING_MESSAGE.text}Jetzt senden`);
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.queue);
+  act(view, cx, chat.FIELD_ACTIONS.queueNext);
+  act(view, cx, chat.FIELD_ACTIONS.send);
   act(view, cx, chat.FIELD_ACTIONS.sendNow);
   await settle();
   assert.deepEqual(posted(host), []);
@@ -2155,7 +2235,7 @@ test("keys herdr did not bind are named above the field until they are bound, wh
   let missing = 1;
   const live = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - missing } }, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
-  const unbound = "Enter, Strg+X Enter, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 6 von 7 gebunden";
+  const unbound = "Enter, Strg+X, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 6 von 7 gebunden";
   assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.send);
