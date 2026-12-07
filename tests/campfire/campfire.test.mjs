@@ -2011,6 +2011,35 @@ test('an Escape after which herdr does not report the terminal idle within a few
   assert.deepEqual(posted(host), []);
 });
 
+test("where herdr lists no agent for the terminal, the helper process decides: no answer running, no key; one that stops after the Escape leaves no line", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const told = [];
+  const idle = new chat.Stopper({ terminal: TERM, tell: async (verb, body) => (told.push([verb, body]), { ok: true }) }, () => false);
+  const stopped = idle.stop(cx);
+  await settle();
+  assert.deepEqual(pressedKeys(host), []);
+  assert.deepEqual(await stopped, { ok: true });
+  assert.deepEqual(told, []);
+  click(view, cx, "campfire-stop");
+  await settle();
+  assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
+  await polled(live, SENT_MESSAGES.served.stopped, false);
+  for (let i = 0; i < chat.STOP_CHECKS; i++) await cx.wake();
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+  assert.deepEqual(posted(host), []);
+});
+
+test("a terminal herdr reports idle only during the last of the checks after an Escape leaves no line", async () => {
+  const { view, cx, host } = await liveChat();
+  host.agentList = [{ address: TERM, status: "working" }];
+  click(view, cx, "campfire-stop");
+  await settle();
+  for (let i = 1; i < chat.STOP_CHECKS; i++) await cx.wake();
+  await wentIdle(host, cx);
+  assert.equal(byId(view.render(), "campfire-field-problem"), null);
+});
+
 test('where hc cannot press Escape, or the terminal is on another machine, "Stopp" goes to campfire-claude, which ends the turn with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   host.hcAnswer = (args) => (args[0] === "keys" ? { code: 1, stdout: "", stderr: "no such terminal" } : undefined);

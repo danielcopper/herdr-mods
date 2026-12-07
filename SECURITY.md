@@ -70,10 +70,11 @@ credentials.
   off a chat left hidden outside a pair or a terminal so left that carries the label `campfire.paired` or is its own;
   and `hc label` to write the labels `campfire.chat` and `campfire.paired` on its terminal, or clear `campfire.chat`;
   and `hc keys <terminal> esc` to press Escape in its own terminal for "Stopp", only while herdr reports that terminal
-  working or waiting on the person. It runs herdr's `pane.focus` on the pane a pair shows, `pane.split` from a copy
-  opened as an overlay (a chat beside a terminal whose label names a helper process), and `pane.close` on its own pane
-  once its terminal's pane is gone and on a chat left hidden whose terminal is in no tab. An answer is drawn by herdr's
-  TextView without its images, which are never loaded, as lasso draws a description.
+  working or waiting on the person, or, where herdr lists no agent for it, while the helper process says an answer runs;
+  at most one Escape a second. It runs herdr's `pane.focus` on the pane a pair shows, `pane.split` from a copy opened as
+  an overlay (a chat beside a terminal whose label names a helper process), and `pane.close` on its own pane once its
+  terminal's pane is gone and on a chat left hidden whose terminal is in no tab. An answer is drawn by herdr's TextView
+  without its images, which are never loaded, as lasso draws a description.
 - **campfire-claude** starts, with each interactive Claude Code session in a herdr terminal, its helper process
   (`node`), with the session's environment, and a new one, the old one stopped, after `/clear`, `/resume`, a branch
   (each a new conversation) or a restart inside the process, never after a compaction; the session's end (`/exit` too)
