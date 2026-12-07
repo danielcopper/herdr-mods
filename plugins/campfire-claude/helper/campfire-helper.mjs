@@ -533,31 +533,40 @@ class Live {
   }
 
   take(e, rows) {
-    if (e?.type === "hello" || e?.type === "state") {
-      if (e.type === "hello") Object.assign(this, { connected: true, runningTurn: isText(e.turn) ? e.turn : null });
-      if (STATES.has(e.state)) this.status = e.state;
-      if (this.status === "idle") this.unstopped = null;
-      if (e.type === "hello") this.held(Array.isArray(e.queued) ? e.queued : [], rows);
-      if (e.type === "hello" && Array.isArray(e.returned)) this.returned(e.returned);
-      return;
-    }
+    if (e?.type === "hello" || e?.type === "state") return this.sessionState(e, rows);
     if (MESSAGE_EVENTS.has(e?.type) && isText(e.id)) return this.told(e, rows);
     if (LEFT.has(e?.type) && isText(e.id)) return this.left(e);
-    if (e?.type === "unstopped") {
-      if (this.status !== "idle") this.unstopped = isText(e.reason) ? e.reason : "";
-      return;
-    }
+    if (e?.type === "unstopped") return this.notStopped(e);
     if (e?.type === "turn" && isText(e.turn)) this.runningTurn = e.turn;
-    if (e?.type === "end") {
-      if (e.turn === this.runningTurn) this.runningTurn = null;
-      this.unstopped = null;
-      for (const message of this.messages.values()) {
-        if (message.state !== "sent") continue;
-        this.delivered.add(message.id);
-        this.messages.delete(message.id);
-      }
+    if (e?.type === "end") this.turnEnded(e);
+    if (isText(e?.turn) && isTime(e.at)) this.turnEvent(e, rows);
+  }
+
+  sessionState(e, rows) {
+    const hello = e.type === "hello";
+    if (hello) Object.assign(this, { connected: true, runningTurn: isText(e.turn) ? e.turn : null });
+    if (STATES.has(e.state)) this.status = e.state;
+    if (this.status === "idle") this.unstopped = null;
+    if (!hello) return;
+    this.held(Array.isArray(e.queued) ? e.queued : [], rows);
+    if (Array.isArray(e.returned)) this.returned(e.returned);
+  }
+
+  notStopped(e) {
+    if (this.status !== "idle") this.unstopped = isText(e.reason) ? e.reason : "";
+  }
+
+  turnEnded(e) {
+    if (e.turn === this.runningTurn) this.runningTurn = null;
+    this.unstopped = null;
+    for (const message of this.messages.values()) {
+      if (message.state !== "sent") continue;
+      this.delivered.add(message.id);
+      this.messages.delete(message.id);
     }
-    if (!isText(e?.turn) || !isTime(e.at)) return;
+  }
+
+  turnEvent(e, rows) {
     if (this.skipping && e.type !== "turn") return;
     this.skipping = false;
     this.lastAt = Math.max(this.lastAt, e.at);
@@ -656,8 +665,8 @@ function askedOf(body) {
 
 // JSON leaves U+2028 and U+2029 bare, which the mod's line pattern does not match.
 const LINE_SEPARATORS = /[\u2028\u2029]/g;
-const tell = (command, what) =>
-  process.stdout.write(`campfire-helper: ${command} ${JSON.stringify(what).replace(LINE_SEPARATORS, (c) => `\\u${c.codePointAt(0).toString(16)}`)}\n`);
+const SEPARATOR_ESCAPES = { "\u2028": String.raw`\u2028`, "\u2029": String.raw`\u2029` };
+const tell = (command, what) => process.stdout.write(`campfire-helper: ${command} ${JSON.stringify(what).replace(LINE_SEPARATORS, (c) => SEPARATOR_ESCAPES[c])}\n`);
 
 function serve(transcript, token) {
   const saved = savedRows(transcript);

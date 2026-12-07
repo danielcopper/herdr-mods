@@ -163,8 +163,8 @@ function commanded($: EngineInterface, verb: string, json: string): void {
   }
   if (verb === 'stop') return void stop($)
   if (typeof asked.id !== 'string') return
-  if (verb === 'take-back' || verb === 'discard') return void leave($, asked.id)
-  if (typeof asked.text === 'string' && LANES.has(asked.lane as string)) take($, { id: asked.id, text: asked.text }, asked.lane as Lane)
+  if (verb === 'take-back' || verb === 'discard') leave($, asked.id)
+  else if (typeof asked.text === 'string' && LANES.has(asked.lane as string)) take($, { id: asked.id, text: asked.text }, asked.lane as Lane)
 }
 
 const idle = (): boolean => status === 'idle' && !submitting
