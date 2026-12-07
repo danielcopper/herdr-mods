@@ -197,6 +197,7 @@ export const FIELD_ACTIONS = {
 export const FIELD_KEYS = [
   { keystroke: "enter", action: FIELD_ACTIONS.send, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "ctrl-x enter", action: FIELD_ACTIONS.queue, context: `${FIELD_CONTEXT} > Input` },
+  { keystroke: "alt-enter", action: FIELD_ACTIONS.queue, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "ctrl-enter", action: FIELD_ACTIONS.sendNow, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "escape", action: FIELD_ACTIONS.leave, context: `${FIELD_CONTEXT} > Input` },
   { keystroke: "up", action: FIELD_ACTIONS.older, context: `${RECALL_CONTEXT} > Input` },
@@ -217,7 +218,7 @@ export const FIELD_TEXT = {
   went: "Schon an Claude Code gesendet.",
   notStopped: (reason) => `Die Antwort hält nicht an: ${reason}`,
   rebound: REBOUND,
-  notBound: (reason) => `Enter, Strg+X Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
+  notBound: (reason) => `Enter, Strg+X Enter, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: ${reason}`,
 };
 export const LANES = { steer: "steer", queue: "queue" };
 

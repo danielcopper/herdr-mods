@@ -1727,6 +1727,15 @@ test('Ctrl+X Enter queues the message: it waits above the field until the sessio
   assert.equal(shown(view).filter((s) => s === WAITING_MESSAGE.text).length, 1);
 });
 
+test("Alt+Enter, pi's key, queues the message too, with no timing to keep", async () => {
+  const { view, cx, host } = await liveChat();
+  assert.deepEqual(chat.FIELD_KEYS.find((k) => k.keystroke === "alt-enter"), { keystroke: "alt-enter", action: chat.FIELD_ACTIONS.queue, context: `${chat.FIELD_CONTEXT} > Input` });
+  host.field.type(WAITING_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.queue);
+  await settle();
+  assert.deepEqual(posted(host), [["/send", { ...SENT_MESSAGES.steps.queue.asked.body, id: lastSentId(host) }]]);
+});
+
 test("Ctrl+Enter sends now: the running answer stops, then the queued messages and the field's text go to the session together, one message that waits for the stop", async () => {
   const live = await liveChat();
   const { view, cx, host } = live;
@@ -2146,7 +2155,7 @@ test("keys herdr did not bind are named above the field until they are bound, wh
   let missing = 1;
   const live = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - missing } }, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
-  const unbound = "Enter, Strg+X Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 5 von 6 gebunden";
+  const unbound = "Enter, Strg+X Enter, Alt+Enter, Strg+Enter, Esc und die Pfeiltasten im Textfeld sind nicht gebunden: 6 von 7 gebunden";
   assert.equal(textOf(byId(view.render(), "campfire-field-keys")), unbound);
   host.field.type(SENT_MESSAGE.text, cx);
   act(view, cx, chat.FIELD_ACTIONS.send);

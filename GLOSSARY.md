@@ -78,9 +78,9 @@ _Avoid_: spinner, loader
 
 **Text field** ("Nachricht an Claude Code"):\
 The field below the conversation that sends a message to the session through the helper process and campfire-claude,
-which submits it as the person's own words: Enter to the steer lane, Ctrl+X Enter to the queue lane, and Ctrl+Enter
-sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden" beside it, or
-"Stopp", which ends the running answer, also while it waits on the person.\
+which submits it as the person's own words: Enter to the steer lane, Ctrl+X Enter or Alt+Enter to the queue lane, and
+Ctrl+Enter sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden"
+beside it, or "Stopp", which ends the running answer, also while it waits on the person.\
 _Avoid_: input, prompt box
 
 **Lane** (steer, queue):\
