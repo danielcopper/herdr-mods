@@ -2003,6 +2003,45 @@ test("when herdr gives the chat's pane the keyboard, the field takes it", async 
   assert.ok(JSON.parse(readFileSync(join(repo, "mods/campfire/mod.json"), "utf8")).focusable, "herdr hands focus only to a focusable mod");
 });
 
+test("when the chat's pane gets the keyboard without a word from herdr, as the swap's pane.focus or a click on its tab gives it, the field takes it, once each time", async () => {
+  const { view, cx, host } = await liveChat({ focus: { pane: "p-other", terminal: "t9" } });
+  const looked = async () => (view.render(), await cx.fire());
+  await looked();
+  assert.equal(view.pair.pane, "p-chat");
+  assert.notEqual(host.keyboard, "field");
+  host.focus = { pane: "p-chat", terminal: null };
+  await looked();
+  assert.equal(host.keyboard, "field");
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  await looked();
+  assert.equal(host.keyboard, "list", "the pane keeps the keyboard: the field does not take it back");
+  host.focus = { pane: "p-other", terminal: "t9" };
+  await looked();
+  host.focus = { pane: "p-chat", terminal: null };
+  await looked();
+  assert.equal(host.keyboard, "field");
+});
+
+test("a chat that opens with the keyboard in its pane gives it to the field once the conversation is there; a new helper process later does not take it from the conversation", async () => {
+  const { view, cx, host } = await openChat({ focus: { pane: "p-chat", terminal: null } });
+  const looked = async () => (view.render(), await cx.fire());
+  await looked();
+  assert.notEqual(host.keyboard, "field");
+  await host.answer(ok(JSON.stringify(SENT_MESSAGES.served.stopped)));
+  await looked();
+  assert.equal(host.keyboard, "field");
+  act(view, cx, chat.FIELD_ACTIONS.leave);
+  host.terminalList[0].labels[LABEL] = OTHER;
+  await cx.tick();
+  await looked();
+  const load = host.calls.find((c) => !c.done && c.url.startsWith(OTHER.split("#")[0]));
+  load.done = true;
+  load.resolve({ status: 200, ok: true, url: load.url, text: async () => JSON.stringify(SENT_MESSAGES.served.stopped) });
+  await settle();
+  await looked();
+  assert.equal(host.keyboard, "list");
+});
+
 test('"Jetzt senden" for a waiting message the helper process refuses leaves that message waiting above the field, once, and names why', async () => {
   const live = await liveChat();
   const { view, cx, host } = live;

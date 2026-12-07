@@ -1571,12 +1571,15 @@ export default class Campfire extends View {
     this.revealed = null;
     this.listFocus = cx.focus_handle();
     this.field = new Field(this, cx);
+    this.cx = cx;
+    this.here = false;
+    this.fieldDue = false;
     this.followCommands(cx);
     cx.timer.every(WATCH_MS, (cx) => this.watch(cx));
     this.watch(cx);
   }
 
-  // herdr hands "focus" when the keyboard comes to the chat's pane.
+  // herdr hands "focus" on a pane.go onto the chat's pane and when a popup over it closes.
   followCommands(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
@@ -1590,6 +1593,16 @@ export default class Campfire extends View {
         cx.notify();
       }
     });
+  }
+
+  // herdr tells a mod pane nothing when pane.focus or a click on its tab focuses it (window.rs, v0.1.20); focused() is live.
+  followKeyboard() {
+    const here = Boolean(this.pair.pane) && focused()?.pane === this.pair.pane;
+    if (here !== this.here) this.fieldDue = here;
+    this.here = here;
+    if (!this.fieldDue || this.status !== "ready") return;
+    this.fieldDue = false;
+    this.cx.timer.after(0, () => this.field.input.focus());
   }
 
   swapOnce(given, cx) {
@@ -1962,6 +1975,7 @@ export default class Campfire extends View {
 
   render() {
     if (this.overlay) return div();
+    this.followKeyboard();
     const t = theme();
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());

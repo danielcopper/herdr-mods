@@ -142,8 +142,9 @@ shows; a chat the swap opens shows the chat.
   down arrow the later ones and the empty field; slash commands and shell commands (`!`) are left out, and once the text
   brought back is changed the arrows move the cursor again. Esc gives the keyboard to the conversation (after Ctrl+X it
   only cancels that), where the up and down arrows, Page Up and Down, Home and End scroll it; scrolled up, it stays
-  where it is as text arrives. When herdr gives the chat's pane the keyboard (`"focusable": true` in `mod.json`), the
-  field takes it.
+  where it is as text arrives. When the chat's pane gets the keyboard (the swap, a click on its tab, its opening once
+  the conversation is there, or herdr's `pane.go`, with `"focusable": true` in `mod.json`), the field takes it; while
+  the pane keeps it, the field does not take it back from the conversation.
 - The chat speaks to the helper process in the verbs of one protocol for every agent
   (`docs/adr/0001-one-protocol-between-a-chat-and-its-helper.md`), the token in `x-campfire-token`: `POST /send` with an
   id the chat makes, the text and the lane (`steer` or `queue`), `POST /stop`, and `POST /take-back` and `POST /discard`
@@ -188,10 +189,11 @@ shows; a chat the swap opens shows the chat.
 - The default export is a `View` drawn with gpui-kit and gpui-base elements: a `v_virtual_list` whose row heights are
   measured off screen, `TextView.markdown` for the answers, `image` for the fire, `Textarea` for the text field with its
   keys bound by `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`,
-  `focused` (the overlay copy, and a chat after it hid a pane), `props`, `settings` (the zoom), `theme`, `appHome`,
-  `home`, `readTextFile` (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field),
-  `exec` and `hc` (below), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`, `checking` (no
-  layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
+  `focused` (the overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `props`,
+  `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile` (the settings file), the clipboard
+  (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and `hc` (below), `run` (`pane.focus`, `pane.split`,
+  `pane.close`), `notify`, `closeOverlay`, `checking` (no layout writes while `herdr-app check` loads it) and
+  `nextCommand` (`focus`).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
   `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
@@ -235,6 +237,9 @@ shows; a chat the swap opens shows the chat.
 - An unedited message brought back with the up arrow that has several lines takes the arrows as a step through the
   messages, not through its lines; a change to it gives them back to the cursor.
 - herdr's list scrolls to an item, not by pixels: each arrow key brings the next item's top to the top of the list.
+- herdr tells a mod pane nothing when `pane.focus` or a click on its tab gives it the keyboard; only `pane.go` and a
+  popup closing over it send `focus`. The chat reads `focused()` as it draws, which herdr draws again when the focus
+  changes, and focuses the field on the next tick, as drawing may not move the keyboard.
 - The field has no slash menu; what a slash command sent from it does is not checked yet.
 
 ## Done when
@@ -243,7 +248,7 @@ shows; a chat the swap opens shows the chat.
   conversation as bubbles and Markdown, opened at its newest row.
 - An answer's text streams smoothly into the chat from a real session, with the fire below it while the session works.
 - Chat and terminal swap in place in a running herdr, the neighbouring pane keeps its width, and the keyboard is in the
-  shown pane: from another herdr terminal run
+  shown pane, in the chat's text field where the chat shows: from another herdr terminal run
   `herdr-app do pane.focus '{"terminal":"t7"}'; herdr-app do mod.open '{"name":"campfire"}'`, with the session's
   terminal for `t7` (`echo $HC_TERMINAL_ID` in it, or `herdr-app ls`), once with the chat shown and once with the
   terminal shown; the first command gives that terminal the keyboard, hidden or not, and the copy `mod.open` opens swaps
