@@ -470,7 +470,7 @@ function sortedKeys(value: unknown): unknown {
   return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sortedKeys((value as Record<string, unknown>)[k])]))
 }
 // The terminal's dialog names no request: it ties to one by its tool and input alone.
-export const askKey = (tool: string, input: unknown): string => `${tool}\n${JSON.stringify(sortedKeys(input)) ?? ''}`
+const askKey = (tool: string, input: unknown): string => `${tool}\n${JSON.stringify(sortedKeys(input)) ?? ''}`
 
 // The field Claude Code's dialog heads with, for the tools that have one.
 const HEADLINES: Record<string, string> = {
@@ -494,7 +494,7 @@ function fieldsOf(name: string, value: unknown): Field[] {
   return [{ name, text: JSON.stringify(value) ?? String(value) }]
 }
 
-export function shownOf(tool: string, input: unknown): Shown {
+function shownOf(tool: string, input: unknown): Shown {
   const headline = HEADLINES[tool]
   const given = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : null
   if (!headline || typeof given?.[headline] !== 'string') return { command: JSON.stringify(input, null, 2) ?? '' }
@@ -504,7 +504,7 @@ export function shownOf(tool: string, input: unknown): Shown {
   return { command: command as string, ...(typeof description === 'string' && description ? { description } : {}), ...(fields.length ? { fields } : {}) }
 }
 
-export function appliedOf(suggestions: readonly Update[] | undefined): Updates {
+function appliedOf(suggestions: readonly Update[] | undefined): Updates {
   const all = [...(suggestions ?? [])]
   const others = all.filter((s) => s.type !== 'setMode')
   return others.length ? others : all
@@ -541,7 +541,7 @@ function whatOf(update: Update): string {
 }
 
 // What the second answer applies, in the words its label shows after "Ja, und ".
-export const ruleOf = (applied: Updates): string =>
+const ruleOf = (applied: Updates): string =>
   applied.map((update) => `${whatOf(update)} (${WHERE[update.destination] ?? update.destination})`).join(' und ')
 
 async function agentOf($: EngineInterface, id: string, type: string | undefined): Promise<string> {
@@ -565,7 +565,7 @@ async function approvalOf($: EngineInterface, id: string, e: Request, applied: U
   }
 }
 
-export function decisionOf(choice: Choice, applied: Updates, main: boolean): PermissionRequestDecision {
+function decisionOf(choice: Choice, applied: Updates, main: boolean): PermissionRequestDecision {
   if (choice === 'reject') return main ? { behavior: 'deny', interrupt: true } : { behavior: 'deny' }
   return choice === 'always' && applied.length ? { behavior: 'allow', updatedPermissions: applied } : { behavior: 'allow' }
 }
