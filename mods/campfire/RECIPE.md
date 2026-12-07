@@ -6,7 +6,8 @@ in place, and the session in the terminal runs on untouched.
 
 campfire shows the conversation as it is written: an answer's text and the thinking before it piece by piece, and a
 small fire while the session works. A text field below it sends your messages into the running answer or holds them
-until the session is idle, sends now, and stops the answer. Tool steps and images come later.
+until the session is idle, sends now, and stops the answer; the session's permission requests stand above it, to be
+answered from the chat. Tool steps and images come later.
 
 campfire is in beta: what it shows and how it behaves may still change between releases.
 
@@ -43,6 +44,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
   Feld" (its text back into the field, before what the field holds) and "Verwerfen". Without campfire-claude's reports
   the field sends nothing and says so above it. The chat offers only what the helper process names in its capabilities:
   a helper that names none gets no field and no "Stop".
+- While an approval (a permission request of the session) is open, it stands above the text field with the tool, all the
+  call would do and its answers numbered, the oldest of several, and it has the keyboard; the field is locked meanwhile:
+  it offers no "Senden", and a held message no "Jetzt senden".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why: no terminal, no helper process of campfire-claude for the
