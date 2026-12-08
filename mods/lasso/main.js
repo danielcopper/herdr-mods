@@ -293,7 +293,6 @@ export const copperKey = (color, key) => (key === undefined ? `copper-${color}` 
 // and their tints throughout.
 export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
 
-// Asked once per theme object: herdr's theme() gives a new one each render.
 const copperThemes = new WeakMap();
 export function copperOr(t, key, own) {
   if (!copperThemes.has(t)) copperThemes.set(t, copperColors(t));
