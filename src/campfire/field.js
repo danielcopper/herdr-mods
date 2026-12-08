@@ -4,7 +4,7 @@ import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { Stopper } from "./stopper.js";
 import { LINE_SIZE, dot, drawLine, statusLine } from "./look.js";
-import { COMPACT_HEIGHT, button } from "../../lib/button.js";
+import { COMPACT_HEIGHT, compactButton } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
 export const FIELD_ROWS = 8;
@@ -369,8 +369,8 @@ export class Field {
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
-      ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), { compact: true, mark: dot(t, "working") })
-      : sends && !locked && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx), { compact: true });
+      ? compactButton(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), dot(t, "working"))
+      : sends && !locked && compactButton(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
     const foot = h_flex().w_full().min_h(COMPACT_HEIGHT).items_center().justify_end().when(Boolean(control), (el) => el.child(control));
     const box = v_flex().id("campfire-field").w_full().gap(10).pl(14).pr(10).pt(10).pb(8).rounded(10).border(1)
       .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface)
