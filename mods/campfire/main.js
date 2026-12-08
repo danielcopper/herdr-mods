@@ -699,9 +699,10 @@ export class Approvals {
     const mod = e.modifiers ?? {};
     if (!approval || mod.control || mod.alt || mod.platform || mod.shift) return;
     const { choices } = approval;
-    const numbered = /^[1-9]$/.test(e.key) ? choices[Number(e.key) - 1] : undefined;
+    let chosen = /^[1-9]$/.test(e.key) ? choices[Number(e.key) - 1] : undefined;
+    if (e.key === "enter") chosen = choices[this.selected];
+    if (e.key === "escape") chosen = APPROVAL_CHOICES.reject;
     const moved = { up: -1, down: 1 }[e.key];
-    const chosen = numbered ?? (e.key === "enter" ? choices[this.selected] : e.key === "escape" ? APPROVAL_CHOICES.reject : undefined);
     if (!chosen && moved === undefined) return;
     cx.stop_propagation();
     if (e.is_held || Date.now() - this.shownAt < APPROVAL_ARM_MS) return;
