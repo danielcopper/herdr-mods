@@ -3088,6 +3088,19 @@ test("the field's and an approval's problems draw as the line too: a blocked dot
   assert.deepEqual([textOf(waits), waits.with.flex_none], [chat.FIELD_TEXT.queued, []], "a waiting one's short name keeps its width");
 });
 
+test("an approval's other fields stand on canvas like its command, in the terminal font, each under its name on the card", async () => {
+  const { view, host } = await liveChat({}, openWith([REPLACE.served]));
+  host.settings = () => ({ zoom: 1, font_family: MONO });
+  const box = approvalBox(view);
+  const command = byId(box, "campfire-approval-command").with;
+  assert.ok(REPLACE.served.fields.length > 0);
+  REPLACE.served.fields.forEach((_, i) => {
+    const [name, text] = byId(box, `campfire-approval-field-${i}`).kids;
+    assert.deepEqual([name.with.bg, name.with.font_family], [undefined, undefined], `field ${i}'s name`);
+    assert.deepEqual([text.with.bg, text.with.font_family, text.with.text_size, text.with.rounded], [[DARK.canvas], [MONO], command.text_size, command.rounded], `field ${i}'s text`);
+  });
+});
+
 test("a sent message that starts an exchange keeps its measured height when the saved row takes its place", async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;

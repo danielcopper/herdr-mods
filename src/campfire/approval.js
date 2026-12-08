@@ -127,14 +127,15 @@ export class Approvals {
     const ground = cardGround(t);
     const asker = [approval.tool, approval.agent && APPROVAL_TEXT.from(approval.agent)].filter(Boolean).join(" · ");
     const inputId = `campfire-approval-input-${approval.id}`;
+    const verbatim = (text) => div().flex_none().w_full().px(12).pt(9).pb(10).rounded(8).bg(t.canvas)
+      .font_family(mono).text_size(12.5).line_height("20px").text_color(t.foreground).child(text);
     // Not overflow_y_scrollbar: herdr wraps that area in a frame that takes max_h, and the area inside grows with its text.
     const input = v_flex().id(inputId).w_full().gap(9).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scroll()
-      .child(div().id("campfire-approval-command").flex_none().w_full().px(12).pt(9).pb(10).rounded(8).bg(t.canvas)
-        .font_family(mono).text_size(12.5).line_height("20px").text_color(t.foreground).child(approval.command))
+      .child(verbatim(approval.command).id("campfire-approval-command"))
       .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").flex_none().text_size(13).line_height("19px").text_color(t.muted).child(approval.description)))
       .children((approval.fields ?? []).map(({ name, text }, i) => v_flex().id(`campfire-approval-field-${i}`).flex_none().gap(2)
         .child(div().text_size(11.5).text_color(t.muted).child(name))
-        .child(div().font_family(mono).text_size(12).text_color(t.foreground).child(text))));
+        .child(verbatim(text))));
     const head = h_flex().id("campfire-approval-head").w_full().gap(10).items_center()
       .child(div().flex_none().text_size(11).font_semibold().text_color(blockedText(t)).child(APPROVAL_TEXT.label))
       .child(div().flex_1().min_w(0).font_family(mono).text_size(11.5).text_color(t.muted).child(asker))
