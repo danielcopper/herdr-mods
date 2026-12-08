@@ -467,7 +467,7 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
 function sortedKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortedKeys)
   if (value === null || typeof value !== 'object') return value
-  return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sortedKeys((value as Record<string, unknown>)[k])]))
+  return Object.fromEntries(Object.keys(value).sort((a, b) => (a < b ? -1 : 1)).map((k) => [k, sortedKeys((value as Record<string, unknown>)[k])]))
 }
 // The terminal's dialog names no request: it ties to one by its tool and input alone.
 const askKey = (tool: string, input: unknown): string => `${tool}\n${JSON.stringify(sortedKeys(input)) ?? ''}`
@@ -491,7 +491,8 @@ const HEADLINES: Record<string, string> = {
 function fieldsOf(name: string, value: unknown): Field[] {
   if (typeof value === 'string') return [{ name, text: value }]
   if (value !== null && typeof value === 'object' && Object.keys(value).length) return Object.entries(value).flatMap(([k, v]) => fieldsOf(`${name}.${k}`, v))
-  return [{ name, text: JSON.stringify(value) ?? String(value) }]
+  const unserialised = value === undefined || typeof value === 'function' || typeof value === 'symbol'
+  return [{ name, text: unserialised ? String(value) : JSON.stringify(value) }]
 }
 
 function shownOf(tool: string, input: unknown): Shown {
@@ -592,7 +593,7 @@ export async function hold(approval: Approval, key: string, main: boolean, signa
   try {
     for (;;) {
       const asking = signal.aborted ? null : ask()
-      if (!asking) return null
+      if (asking === null) return null
       const asked = await Promise.race([asking, answered])
       if (asked === null) return null
       if (typeof asked.choice === 'string' && CHOICES.has(asked.choice)) return asked.choice as Choice
@@ -693,7 +694,7 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  on('ui.render', { component: 'Ask' }, async ($, e, next) => {
+  on('ui.render', { component: 'Ask' }, ($, e, next) => {
     if (e.component === 'Ask') dialogShown($, askKey(e.props.tool, e.props.input))
     return next(e)
   })

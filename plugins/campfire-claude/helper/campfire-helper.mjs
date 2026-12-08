@@ -817,7 +817,10 @@ function serve(transcript, token) {
       await events.reduce(
         (before, e) =>
           before.then(async () => {
-            if (e?.type === "answered" && isText(e.id)) return void approvals.settle(e.id, { gone: true });
+            if (e?.type === "answered" && isText(e.id)) {
+              approvals.settle(e.id, { gone: true });
+              return;
+            }
             if (e?.type === "hello" && Array.isArray(e.held)) approvals.keepOnly(new Set(e.held));
             const needsRows = e?.type === "turn" || e?.type === "text" || e?.type === "thinking" || (e?.type === "hello" && Array.isArray(e.queued));
             live.take(e, needsRows ? (await saved()).rows : []);
