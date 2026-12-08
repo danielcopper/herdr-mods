@@ -9,9 +9,9 @@ updated: 2026-12-08
 campfire's chat draws by five rules ([issue #91](https://github.com/danielcopper/herdr-mods/issues/91)).
 
 What is said, the person's messages and the answers, stands in the UI typeface; what is done, a thinking's line, steps,
-files, agents and times, stands in herdr's terminal font, smaller and dimmer. A thinking's text stays in the UI
-typeface, smaller and dimmer than an answer. The typeface tells the reader what to read and what to skim, without a
-label or a box around either.
+files, agents and times, stands in herdr's terminal font, smaller, and dimmer but for the name of what runs or waits. A
+thinking's text stays in the UI typeface, smaller and dimmer than an answer. The typeface tells the reader what to read
+and what to skim, without a label or a box around either.
 
 Two surfaces carry the conversation: a message of the person's on the theme's `raised`, and what comes verbatim from the
 machine (code, output, diffs, commands) on its `canvas`. An answer's text has no surface: it is the ground the rest
@@ -33,7 +33,7 @@ fills, never borders, so a frame always means that the keyboard or a click goes 
 
 Motion means the session is alive: the fire, a pulsing dot on a running thinking, step, agent or command and in "Stop"
 while an answer runs, and text while it is written. Nothing else moves, and folding jumps; a still chat is a session
-that is done or waits on the person.
+that is done.
 
 A bubble's side, its look (a stripe at its outer edge, or the whole bubble tinted) and its tone (copper's blue, violet,
 teal, green or yellow) are settings, as the only colour that is the person's own; orange and red are left out, since

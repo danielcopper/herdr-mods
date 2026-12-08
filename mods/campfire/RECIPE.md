@@ -52,9 +52,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
   above it. The chat offers only what the helper process names in its capabilities: a helper that names none gets no
   field and no "Stop".
 - While an approval (a permission request of the session) is open, it stands above the text field as a card with a
-  stripe in the blocked color, "Anfrage", the tool, all the call would do (its command and its other fields on the
-  theme's canvas) and its answers numbered, the oldest of several, and it has the keyboard; the field is locked
-  meanwhile: it offers no "Senden", and a held message no "Jetzt senden".
+  stripe in the blocked color, "Anfrage", the tool, all the call would do (its command, and each other field under its
+  name, on the theme's canvas, its description as plain text) and its answers numbered, the oldest of several, and it
+  has the keyboard; the field is locked meanwhile: it offers no "Senden", and a held message no "Jetzt senden".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why, a ring before it, or a dot in the blocked color for a failure:
@@ -363,6 +363,6 @@ the theme's own on another. Orange and red are left out: they mean running and n
 - The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
   each of its settings, an answer's text with its line height, a thinking's line and the working line in the terminal
   font, the dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, a
-  request as a card with its command and its other fields on the canvas, and "Schon an Claude Code gesendet." with a
-  ring.
+  request as a card with its command, and each other field under its name, on the theme's canvas, its description as
+  plain text, and "Schon an Claude Code gesendet." with a ring.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.
