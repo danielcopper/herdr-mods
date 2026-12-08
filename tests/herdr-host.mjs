@@ -280,9 +280,8 @@ export function copperTheme(mode) {
 
 // catppuccin-mocha as theme() gives it, for the colors the tests read. Its
 // file sets only the accent beside its terminal colors, so herdr derives the
-// rest from its background: resolve in src/settings.rs, herdr 0.1.17 (canvas,
-// input and blocked as of 0.1.20), with its 32-bit float mix (as
-// copper-design's herdr.py ports it).
+// rest from its background: resolve in src/settings.rs, herdr 0.1.17, with
+// its 32-bit float mix (as copper-design's herdr.py ports it).
 const f32 = Math.fround;
 const byte = (hex, i) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
 const mix = (a, b, t) => `#${[0, 1, 2].map((i) => Math.floor(f32(f32(byte(a, i) * f32(1 - f32(t))) + f32(byte(b, i) * f32(t))) + 0.5).toString(16).padStart(2, "0")).join("")}`;
