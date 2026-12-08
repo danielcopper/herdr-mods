@@ -63,10 +63,11 @@ campfire is in beta: what it shows and how it behaves may still change between r
   counts, in a line below the list, or in its place where it could read none. A problem with the settings file it names
   in a line below the list, and the setting at fault then takes its default. Where herdr's layout document cannot be
   read or written, a line below the list says so, and chat and terminal stay side by side until a later try makes them a
-  pair; a line says so too where herdr has kept a change of its own unsaved through three rounds of reads, where chat
-  and terminal do not lie side by side in one row, or where the terminal's labels `campfire.chat` and `campfire.paired`
-  cannot be written. Where the helper process stops answering once the conversation shows, a line below the list says
-  why, the rows of the turn under way and the working line go, and the chat asks again every second.
+  pair; a line says so too where chat and terminal do not lie side by side in one row, or where the terminal's labels
+  `campfire.chat` and `campfire.paired` cannot be written, and a line with a ring where herdr has kept a change of its
+  own unsaved through three rounds of reads. Where the helper process stops answering once the conversation shows, a
+  line below the list says why, the rows of the turn under way and the working line go, and the chat asks again every
+  second.
 
 ## Settings
 

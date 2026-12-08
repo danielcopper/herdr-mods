@@ -1166,7 +1166,7 @@ export class PairKeeper {
     this.terminal = terminal;
     this.startOf = startOf;
     this.pane = null;
-    this.problem = "";
+    this.setProblem("");
     this.pairing = false;
     this.panesSeen = null;
     this.rounds = 0;
@@ -1205,12 +1205,12 @@ export class PairKeeper {
           apart = apartIn(doc, this.terminal);
           return (showTerminal ? showTerminalIn(doc, this.terminal) : null) ?? made;
         }, { wait: () => cx.sleep(PAIR_WAIT_MS), ownTerminal: this.terminal });
-        if (done.waiting) this.retry(PAIR_NOTICES.waiting, WAITING_ROUNDS);
+        if (done.waiting) this.retry(PAIR_NOTICES.waiting, WAITING_ROUNDS, "idle");
         else {
           this.panesSeen = seen;
           if (showTerminal) this.terminalDue = false;
           this.rounds = 0;
-          this.problem = apart ? PAIR_NOTICES.apart : "";
+          this.setProblem(apart ? PAIR_NOTICES.apart : "");
           this.keyboardTo(done.result);
         }
       } catch (e) {
@@ -1222,10 +1222,14 @@ export class PairKeeper {
     });
   }
 
-  retry(problem, shownAfter) {
+  retry(problem, shownAfter, state = "failed") {
     this.rounds++;
     this.skip = Math.min(2 ** (this.rounds - 1), PAIR_BACKOFF_WATCHES);
-    if (this.rounds >= shownAfter) this.problem = problem;
+    if (this.rounds >= shownAfter) this.setProblem(problem, state);
+  }
+
+  setProblem(text, state = "failed") {
+    this.problem = { text, state };
   }
 
   // herdr gives the keyboard to the pane a split opens, which may be the one hidden.
@@ -1238,7 +1242,7 @@ export class PairKeeper {
     const labels = labelsOf(terminals(), this.terminal);
     if (labels[CHAT_LABEL] === pane && labels[PAIRED_LABEL]) return;
     const failure = await labelFailure(this.terminal, { [CHAT_LABEL]: pane, [PAIRED_LABEL]: "1" });
-    if (failure) this.problem = PAIR_NOTICES.unlabeled(failure);
+    if (failure) this.setProblem(PAIR_NOTICES.unlabeled(failure));
   }
 
   // Else the chat, maybe hidden, would hold the pair's place alone.
@@ -2432,7 +2436,7 @@ export default class Campfire extends View {
       .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped))))
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable))))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem)))
-      .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem)))
+      .when(Boolean(this.pair.problem.text), (el) => el.child(this.line("campfire-pair", this.pair.problem.text, this.pair.problem.state)))
       .when(ready && !this.live.connected, (el) => el.child(this.line("campfire-no-live", NOTICES.noLive, "idle")))
       .when(ready, (el) => el.child(this.field.draw(this.look, COLUMN, LIST_PADDING, this.approvals.draw(this.look))));
   }

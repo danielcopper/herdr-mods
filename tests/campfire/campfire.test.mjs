@@ -1378,7 +1378,7 @@ test("where herdr's layout document cannot be read, the chat tries again a watch
   assert.equal(byId(view.render(), "campfire-pair"), null);
 });
 
-test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line", async () => {
+test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line with a ring, since it asks nothing of the person", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
   const cx = chatCx();
@@ -1401,6 +1401,8 @@ test("while herdr's panes and the document disagree for good, the chat tries les
     assert.equal(host.docCalls.length, 20 * (skipped + 1));
   }
   assert.equal(textOf(line()), chat.NOTICES.waiting);
+  const mark = find(line(), isDot).with;
+  assert.deepEqual([mark.border, mark.bg], [[1.5], undefined]);
   assert.deepEqual(written(host), []);
 });
 
@@ -1458,10 +1460,11 @@ test("a swap with no terminal to name, or for a terminal herdr shows in no pane,
   assert.deepEqual([lost.host.ran, written(lost.host), lost.host.closed], [[], [], [OVERLAY]]);
 });
 
-test("a chat beside its terminal in a column makes no pair and says so in a line", async () => {
+test("a chat beside its terminal in a column makes no pair and says so in a line with the blocked dot", async () => {
   const { view, host } = await pairChat({ layout: layoutOf({ id: "s-root", type: "column", children: [termBlock("p-term"), chatBlock("p-chat")] }) });
   assert.deepEqual(written(host), []);
-  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.apart);
+  const line = byId(view.render(), "campfire-pair");
+  assert.deepEqual([textOf(line), find(line, isDot).with.bg], [chat.NOTICES.apart, [DARK.blocked]]);
 });
 
 test("a chat the terminal's label names already adds the label campfire.paired where it is missing, and writes nothing where both are there", async () => {
