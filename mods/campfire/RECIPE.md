@@ -52,9 +52,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
   above it. The chat offers only what the helper process names in its capabilities: a helper that names none gets no
   field and no "Stop".
 - While an approval (a permission request of the session) is open, it stands above the text field as a card with a
-  stripe in the blocked color, "Anfrage", the tool, all the call would do (its command on the theme's canvas) and its
-  answers numbered, the oldest of several, and it has the keyboard; the field is locked meanwhile: it offers no
-  "Senden", and a held message no "Jetzt senden".
+  stripe in the blocked color, "Anfrage", the tool, all the call would do (its command and its other fields on the
+  theme's canvas) and its answers numbered, the oldest of several, and it has the keyboard; the field is locked
+  meanwhile: it offers no "Senden", and a held message no "Jetzt senden".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why, a ring before it, or a dot in the blocked color for a failure:
@@ -178,18 +178,18 @@ the theme's own on another. Orange and red are left out: they mean running and n
   else it holds the message, reports it queued, and submits it once the session is idle, one turn each. "Jetzt senden"
   sends a queued message to the steer lane, which takes it out of the queue; "Zurück ins Feld" and "Verwerfen" take it
   out too, once campfire-claude reports it took the message out of its queue; one the session took meanwhile is neither
-  put back nor sent twice: the chat says it went and shows it as sent, and Ctrl+Enter leaves it out. Where
-  campfire-claude does not report within 5 seconds, the message stays, with the reason, and a take-back or discard it
-  reports later, also one whose report failed first, still brings the text back into the field; "Jetzt senden" is
-  refused while a take-out is under way. After a stop the held messages go to the session next. A message the session
-  refuses comes back with its reason, and so does a queued one campfire-claude no longer holds. When the terminal's
-  conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to neither
-  conversation: the new helper process serves them as returned, and the chat puts them back into the field and takes
-  them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message the
-  old one had not taken or could not send goes back into the field too, not to the new one. "Stop" presses Escape in the
-  terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also while the session waits
-  on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog it
-  raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
+  put back nor sent twice: the chat says it went, in a line with a ring, and shows it as sent, and Ctrl+Enter leaves it
+  out. Where campfire-claude does not report within 5 seconds, the message stays, with the reason, and a take-back or
+  discard it reports later, also one whose report failed first, still brings the text back into the field; "Jetzt
+  senden" is refused while a take-out is under way. After a stop the held messages go to the session next. A message the
+  session refuses comes back with its reason, and so does a queued one campfire-claude no longer holds. When the
+  terminal's conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to
+  neither conversation: the new helper process serves them as returned, and the chat puts them back into the field and
+  takes them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message
+  the old one had not taken or could not send goes back into the field too, not to the new one. "Stop" presses Escape in
+  the terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also while the session
+  waits on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog
+  it raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
   lists no agent for it, while the helper process says an answer runs), never idle or done, and once per press: the next
   only a second after the last, whatever herdr reports meanwhile. Where herdr does not report the terminal idle within 3
   seconds, a line above the field says the answer did not stop. Where `hc` fails, where the terminal is on another
@@ -362,6 +362,7 @@ the theme's own on another. Orange and red are left out: they mean running and n
 - A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
 - The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
   each of its settings, an answer's text with its line height, a thinking's line and the working line in the terminal
-  font, the dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, and a
-  request as a card.
+  font, the dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, a
+  request as a card with its command and its other fields on the canvas, and "Schon an Claude Code gesendet." with a
+  ring.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.
