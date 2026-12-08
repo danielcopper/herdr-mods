@@ -280,8 +280,9 @@ export function copperTheme(mode) {
 
 // catppuccin-mocha as theme() gives it, for the colors the tests read. Its
 // file sets only the accent beside its terminal colors, so herdr derives the
-// rest from its background: resolve in src/settings.rs, herdr 0.1.17, with
-// its 32-bit float mix (as copper-design's herdr.py ports it).
+// rest from its background: resolve in src/settings.rs, herdr 0.1.17 (canvas,
+// input and blocked as of 0.1.20), with its 32-bit float mix (as
+// copper-design's herdr.py ports it).
 const f32 = Math.fround;
 const byte = (hex, i) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
 const mix = (a, b, t) => `#${[0, 1, 2].map((i) => Math.floor(f32(f32(byte(a, i) * f32(1 - f32(t))) + f32(byte(b, i) * f32(t))) + 0.5).toString(16).padStart(2, "0")).join("")}`;
@@ -298,5 +299,6 @@ export function catppuccinTheme() {
     ? { raised: mix(bg, "#000000", 0.035), selected: "#00000012", border: "#00000017", chrome: mix(bg, "#e8e8e2", 0.6) }
     : { raised: mix(bg, "#ffffff", 0.09), selected: "#ffffff17", border: "#ffffff18", chrome: mix(bg, "#000000", 0.32) };
   const ansi = Object.fromEntries(file.ansi.map((c, i) => [`ansi${i}`, c]));
-  return { ...ansi, background: bg, surface: bg, foreground: fg, ...panels, muted: mix(bg, fg, light ? 0.66 : 0.6), dim: mix(bg, fg, light ? 0.46 : 0.38), accent: file.ansi[4], working: file.ansi[3], ...file.colors };
+  const deeper = light ? { canvas: mix(bg, "#e8e8e2", 0.2), input: "#00000026" } : { canvas: mix(bg, "#000000", 0.16), input: "#ffffff24" };
+  return { ...ansi, background: bg, surface: bg, foreground: fg, ...panels, ...deeper, muted: mix(bg, fg, light ? 0.66 : 0.6), dim: mix(bg, fg, light ? 0.46 : 0.38), accent: file.ansi[4], working: file.ansi[3], blocked: file.ansi[1], ...file.colors };
 }

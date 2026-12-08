@@ -247,10 +247,8 @@ export const orJoined = (texts) => lastJoined(texts, "oder");
 
 // ==== lib/colors.js ====
 
-// The colors lasso and campfire draw with beside a theme's own names:
-// copper's colors for mods, and tints of a theme's colors where it lacks them.
-// Each mod keeps its own look; what they share is copper's hues and how a
-// theme counts as copper's.
+// copper's colors for mods and tints of a theme's own, which every mod draws
+// with beside the theme's names.
 
 // copper's hues by its names, each as the theme name a mod draws it in on a
 // theme without copper's colors (lasso's ui/tones.js says who takes orange's
@@ -521,6 +519,11 @@ export function ageLabel(iso, now) {
   if (days < 7) return `vor ${days} Tagen`;
   return `${then.getDate()}.${then.getMonth() + 1}.`;
 }
+
+// ==== lib/fonts.js ====
+
+// herdr's terminal font, where its settings name one.
+export const monoFont = () => settings()?.font_family ?? "JetBrains Mono";
 
 // ==== src/lasso/kinds/index.js ====
 
@@ -15868,7 +15871,7 @@ export default class Board extends View {
     this.watchShown(cx);
     this.followFocus(cx);
     const t = theme();
-    const mono = settings().font_family ?? "JetBrains Mono";
+    const mono = monoFont();
     const view = this.view();
     if (view) this.keepLine(view);
     const st = view ? this.state(view.id) : null;

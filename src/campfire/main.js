@@ -7,8 +7,10 @@ import { Approvals } from "./approval.js";
 import { PAIR_NOTICES, PAIR_WAIT_MS, PairKeeper } from "./keeper.js";
 import { SWAP_NOTICES, swapPair } from "./swap.js";
 import { WORKING_HEIGHT, drawRow, drawWorking, hasText, shownText } from "./rows.js";
+import { dot, drawLine } from "./look.js";
 import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
+import { monoFont } from "../../lib/fonts.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
 import { firstLine } from "../../lib/text.js";
 import { reveal, scrolledOffset, spanStarts } from "../../lib/spans.js";
@@ -17,10 +19,14 @@ export * from "./swap.js";
 export * from "./field.js";
 export * from "./stopper.js";
 export * from "./approval.js";
+export * from "./look.js";
+export * from "./settings.js";
+export * from "./rows.js";
 
-export const COLUMN = 760;
+export const COLUMN = 680;
 export const LIST_PADDING = 24;
 export const ROW_GAP = 12;
+export const TURN_GAP = 36;
 export const MEASURE_BATCH = 12;
 export const MEASURE_REPORTS = 8;
 export const NEAR_END = 12;
@@ -80,6 +86,7 @@ export default class Campfire extends View {
     this.reason = "";
     this.unreachable = "";
     this.rows = [];
+    this.turns = new Set();
     this.saved = [];
     this.savedDropped = 0;
     this.version = null;
@@ -308,6 +315,7 @@ export default class Campfire extends View {
     const served = [...this.saved, ...this.live.rows];
     const all = [...served, ...this.field.rowsBeside(new Set([...served, ...this.live.messages].map((r) => r.id)))];
     this.rows = this.chosen.thinking === "hidden" ? all.filter((row) => row.kind !== "thinking") : all;
+    this.turns = new Set(this.rows.filter((row, i) => row.kind === "user" && i > 0 && this.rows[i - 1].kind !== "user").map((row) => row.id));
     this.late = new Set(this.rows.filter(parsesLate).map((row) => row.id));
     const ids = new Set(this.rows.map((row) => row.id));
     const gone = before.filter((row) => !ids.has(row.id));
@@ -341,7 +349,8 @@ export default class Campfire extends View {
   }
 
   measureKey(row) {
-    const key = `${row.id}:${row.text.length}`;
+    const key = `${row.id}:${row.text.length}${this.turns.has(row.id) ? ":turn" : ""}`;
+    if (row.kind === "user") return `${key}:${this.chosen.bubbleLook}`;
     if (row.kind !== "thinking") return key;
     if (row.ms === undefined) return `${key}:now`;
     return `${key}:${this.folded(row) ? "folded" : "open"}`;
@@ -460,7 +469,8 @@ export default class Campfire extends View {
 
   wrap(row, t, prefix = "row", folded = this.folded(row)) {
     return h_flex().w_full().justify_center().px(LIST_PADDING).py(ROW_GAP / 2)
-      .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(t) : drawRow(row, t, prefix, folded)));
+      .when(this.turns.has(row.id), (el) => el.pt(TURN_GAP - ROW_GAP / 2))
+      .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(t, this.look.mono) : drawRow(row, t, prefix, folded, this.look)));
   }
 
   item({ row, folded }, t) {
@@ -522,19 +532,22 @@ export default class Campfire extends View {
     return this.dropped ? NOTICES.dropped(this.dropped) : NOTICES.empty;
   }
 
+  noticeState() {
+    return this.status === "failed" || (this.status === "ready" && this.dropped) ? "failed" : "idle";
+  }
+
+  statusLine(t, text, state, fill = true) {
+    return drawLine(t, this.look.mono, { mark: dot(t, state), name: text, uiName: true, wraps: true, fill });
+  }
+
   notice(t) {
     return v_flex().id("campfire-notice").flex_1().items_center().justify_center().px(LIST_PADDING)
-      .child(div().max_w(COLUMN).text_size(13).text_color(t.muted).child(this.noticeText()));
+      .child(h_flex().max_w(COLUMN).child(this.statusLine(t, this.noticeText(), this.noticeState(), false)));
   }
 
-  line(id, text, t) {
-    return h_flex().id(id).w_full().justify_center().px(LIST_PADDING).py(6).flex_none()
-      .child(div().max_w(COLUMN).text_size(12).text_color(t.muted).child(text));
-  }
-
-  noLiveStrip(t) {
-    return h_flex().id("campfire-no-live").w_full().px(LIST_PADDING).py(8).flex_none().bg(t.raised).border_t(1).border_color(t.border)
-      .text_size(12.5).text_color(t.muted).child(NOTICES.noLive);
+  line(id, text, t, state = "failed") {
+    return h_flex().id(id).w_full().justify_center().px(LIST_PADDING).py(2).flex_none()
+      .child(div().w_full().max_w(COLUMN).child(this.statusLine(t, text, state)));
   }
 
   render() {
@@ -542,6 +555,7 @@ export default class Campfire extends View {
     this.drawnAt = Date.now();
     this.followKeyboard();
     const t = theme();
+    this.look = { ...this.chosen, mono: monoFont() };
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
     return v_flex().id("campfire").size_full().bg(t.surface)
@@ -551,7 +565,7 @@ export default class Campfire extends View {
       .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
       .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
       .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
-      .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING, this.approvals.draw(t))));
+      .when(ready && !this.live.connected, (el) => el.child(this.line("campfire-no-live", NOTICES.noLive, t, "idle")))
+      .when(ready, (el) => el.child(this.field.draw(t, this.look.mono, COLUMN, LIST_PADDING, this.approvals.draw(t, this.look.mono))));
   }
 }
