@@ -306,6 +306,9 @@ shows; a chat the swap opens shows the chat.
 - A sub-agent's request held for the chat shows no dialog in the terminal, and the session stays busy: where the chat
   leaves the screen, the terminal asks about 4.5 seconds later at most (the chat's 1.5 seconds on screen, then the
   helper's 3).
+- herdr's `overflow_y_scrollbar` puts its area in a frame that takes the area's `max_h`, while the area inside grows
+  with its content and never scrolls; the approval's input is a plain `overflow_y_scroll` area with a `Scrollbar` of its
+  name.
 - A hook's time budget stands still only while a call to `$` is under way, so campfire-claude waits for the chat's
   answer in a long poll to the helper process (`POST /ask`), not on a timer.
 
@@ -332,4 +335,5 @@ shows; a chat the swap opens shows the chat.
   clears the chat.
 - A background sub-agent's request shows in the chat and its answer runs the command; with the terminal shown instead,
   the terminal's dialog appears.
+- A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

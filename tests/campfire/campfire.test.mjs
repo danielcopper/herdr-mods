@@ -2544,13 +2544,30 @@ test("a request without a suggested rule offers no second answer, also where a h
 test("a request shows all it would allow: the file an edit changes with its old and new text in full below it, each under its field's name, in an area that scrolls where long and cuts nothing; another tool's whole input", async () => {
   const { view } = await liveChat({}, openWith([REPLACE.served]));
   const input = byId(approvalBox(view), `campfire-approval-input-${REPLACE.served.id}`);
-  assert.deepEqual([input.with.max_h, input.with.overflow_y_scrollbar], [[chat.APPROVAL_INPUT_HEIGHT], []]);
   assert.equal(textOf(byId(input, "campfire-approval-command")), REPLACE.served.command);
   assert.deepEqual(REPLACE.served.fields.map((_, i) => byId(input, `campfire-approval-field-${i}`).kids.map(textOf)), REPLACE.served.fields.map(({ name, text }) => [name, text]));
   assert.deepEqual(findAll(input, (e) => "truncate" in e.with || "line_clamp" in e.with), []);
   const other = await liveChat({}, openWith([OTHER_TOOL.served]));
   assert.equal(textOf(byId(byId(approvalBox(other.view), `campfire-approval-input-${OTHER_TOOL.served.id}`), "campfire-approval-command")), OTHER_TOOL.served.command);
   assert.equal(byId(approvalBox(other.view), "campfire-approval-field-0"), null);
+});
+
+test("a long input scrolls in an area of its own, at most APPROVAL_INPUT_HEIGHT high, that scrolls itself as herdr's plain areas do, with a bar of its name; the next request's area is another, so it opens at its top", async () => {
+  const { view, cx } = await liveChat({}, APPROVALS.open);
+  const areaOf = (box, approval) => byId(box, `campfire-approval-input-${approval.id}`);
+  const barsOf = (box) => findAll(box, (e) => e.kind === "scrollbar");
+  const box = approvalBox(view);
+  const area = areaOf(box, COMMAND.served);
+  assert.deepEqual([area.with.max_h, area.with.overflow_y_scroll, area.with.overflow_y_scrollbar], [[chat.APPROVAL_INPUT_HEIGHT], [], undefined], "not overflow_y_scrollbar, whose inner area max_h does not bound");
+  assert.deepEqual(area.kids.map((k) => k.with.flex_none), area.kids.map(() => []), "nothing in it shrinks to fit");
+  const frame = find(box, (e) => e.kids.includes(area));
+  assert.deepEqual([frame.with.relative, barsOf(box).map((b) => [b.listId, b.with.absolute, b.with.inset_0, frame.kids.includes(b)])], [[], [[`campfire-approval-input-${COMMAND.served.id}`, [], [], true]]]);
+  approvalKey(view, cx, "1");
+  await settle();
+  const next = approvalBox(view);
+  assert.equal(areaOf(next, COMMAND.served), null);
+  assert.ok(areaOf(next, FOLDER.served), "the next request's area, under its own name");
+  assert.deepEqual(barsOf(next).map((b) => b.listId), [`campfire-approval-input-${FOLDER.served.id}`]);
 });
 
 test("a request the chat cannot read in full, or with no answer it offers, is not drawn", async () => {
