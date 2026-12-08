@@ -15,6 +15,8 @@ export const APPROVAL_TEXT = {
 // A key meant for the field, or for the request before, must not answer the one that just came.
 export const APPROVAL_ARM_MS = 500;
 export const APPROVAL_INPUT_HEIGHT = 240;
+const MOVES = { up: -1, down: 1, k: -1, j: 1 };
+const CONTROL_MOVES = { p: -1, n: 1 };
 
 export class Approvals {
   constructor(chat, cx) {
@@ -84,19 +86,25 @@ export class Approvals {
 
   key(e, cx) {
     const approval = this.current();
-    const mod = e.modifiers ?? {};
-    if (!approval || mod.control || mod.alt || mod.platform || mod.shift) return;
+    const { control, alt, platform, shift } = e.modifiers ?? {};
+    const bare = !control && !alt && !platform && !shift;
+    const controlAlone = control && !alt && !platform && !shift;
+    if (!approval || (!bare && !controlAlone)) return;
     const { choices } = approval;
-    let chosen = /^[1-9]$/.test(e.key) ? choices[Number(e.key) - 1] : undefined;
-    if (e.key === "enter") chosen = choices[this.selected];
-    if (e.key === "escape") chosen = APPROVAL_CHOICES.reject;
-    const moved = { up: -1, down: 1 }[e.key];
+    const chosen = bare ? this.chosenBy(e.key, choices) : undefined;
+    const moved = (bare ? MOVES : CONTROL_MOVES)[e.key];
     if (!chosen && moved === undefined) return;
     cx.stop_propagation();
     if (e.is_held || Date.now() - this.shownAt < APPROVAL_ARM_MS) return;
     if (chosen) return this.choose(chosen, cx);
     this.selected = Math.max(0, Math.min(choices.length - 1, this.selected + moved));
     cx.notify();
+  }
+
+  chosenBy(key, choices) {
+    if (key === "enter") return choices[this.selected];
+    if (key === "escape") return APPROVAL_CHOICES.reject;
+    return /^[1-9]$/.test(key) ? choices[Number(key) - 1] : undefined;
   }
 
   draw(t) {

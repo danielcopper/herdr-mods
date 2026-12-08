@@ -193,11 +193,12 @@ shows; a chat the swap opens shows the chat.
   other field of the call under its name (an edit's old and new text, a file's content), for any other tool, Agent and
   Skill among them, its whole input as JSON; then "Möchtest du fortfahren?" and the answers "1. Ja", "2. Ja, und …" and
   "3. Nein". The second names what it applies: the suggested rules and folders, a change of mode only where the
-  suggestion holds nothing else; with no suggestion there is none, and "Nein" is 2. The number keys, the arrow keys and
-  Enter, or a click answer it, Esc refuses; a key in the first half second after a request shows (as it comes, or once
-  the one before was answered), or a key held down, answers nothing, and a click answers at once. While it is open it
-  has the keyboard, after the answer the keyboard goes back to the field (or to the next approval), and the field is
-  locked as a whole, as the terminal takes no message while its dialog is open: its own text goes nowhere, it offers no
+  suggestion holds nothing else; with no suggestion there is none, and "Nein" is 2. The number keys answer it, as do
+  Enter on the selection, which the arrow keys, j and k, and Ctrl+N and Ctrl+P move, and a click; Esc refuses; any other
+  key held with a modifier goes on to herdr. A key in the first half second after a request shows (as it comes, or once
+  the one before was answered), or a key held down, does nothing, and a click answers at once. While it is open it has
+  the keyboard, after the answer the keyboard goes back to the field (or to the next approval), and the field is locked
+  as a whole, as the terminal takes no message while its dialog is open: its own text goes nowhere, it offers no
   "Senden", and a held message offers no "Jetzt senden"; "Zurück ins Feld", "Verwerfen" and "Stop" still stand. A
   refusal of the conversation's own request stops the running answer (`deny` with `interrupt`); a refused sub-agent's
   request lets the agent go on (`deny`). The chat sends `POST /reply` with the choice `once`, `always` or `reject`; a
@@ -306,6 +307,8 @@ shows; a chat the swap opens shows the chat.
 - A sub-agent's request held for the chat shows no dialog in the terminal, and the session stays busy: where the chat
   leaves the screen, the terminal asks about 4.5 seconds later at most (the chat's 1.5 seconds on screen, then the
   helper's 3).
+- herdr runs a key binding before a mod's key handler: a Ctrl+N or Ctrl+P bound in herdr's `keys.json` would never reach
+  an approval. herdr binds neither by default.
 - herdr's `overflow_y_scrollbar` puts its area in a frame that takes the area's `max_h`, while the area inside grows
   with its content and never scrolls; the approval's input is a plain `overflow_y_scroll` area with a `Scrollbar` of its
   name.
