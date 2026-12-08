@@ -18,8 +18,8 @@ stands on, and a surface under the longest text in the chat would make everythin
 
 Colour means state, in herdr's own state colours: `working` for what runs now, `blocked` for what needs the person or
 failed, `accent` for the selection. A running group and an approval carry theirs as a tinted band or a stripe. Success
-takes no colour, so a finished step is grey, and green and red never mark success or failure as such (they appear for
-that only in diffs and their counts); a failure takes `blocked`, whatever colour the theme gives it. The chat then
+takes no colour, so a finished step is grey, and a failure takes `blocked`, whatever colour the theme gives it; green
+and red mark neither success nor failure (in diffs and their counts they mark what was added and removed). The chat then
 agrees with herdr's side bar, where the same colours mark a terminal's state, and a colour seen anywhere in the chat
 asks for the same thing. The alternatives were a colour per kind of thing (a hue for thinking, one per tool, green for
 the list of changed files), which the mockup drew and the owner did not choose: a colour that names a kind says nothing
