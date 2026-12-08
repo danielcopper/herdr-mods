@@ -223,19 +223,23 @@ export function layered(top, alpha, ground, fallback) {
 export const ANSI_COPPER = Object.fromEntries(Object.entries(COPPER_HUES).map(([color, tone]) => [tone, color]));
 const COPPER_COLORS = [...Object.values(ANSI_COPPER), "neutral"];
 const COPPER_KEYS = [3, 4, "text"];
-export const copperKey = (color, key) => `copper-${color}-${key}`;
+export const copperKey = (color, key) => (key === undefined ? `copper-${color}` : `copper-${color}-${key}`);
 
-// Whether the theme `t` carries every copper color the mods take, each an
+// Whether the theme `t` carries every copper step and text color the mods take, each an
 // opaque #rrggbb. One answer for the whole theme: a theme that misses one (a
 // copper theme before v0.4.0, without text colors) draws in its own colors
 // and their tints throughout.
 export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
 
+// Asked once per theme object: herdr's theme() gives a new one each render.
+const copperThemes = new WeakMap();
+export function copperOr(t, key, own) {
+  if (!copperThemes.has(t)) copperThemes.set(t, copperColors(t));
+  return copperThemes.get(t) ? (t[key] ?? own) : own;
+}
+
 // ==== src/campfire/look.js ====
 
-// On a theme without copper's colors, a filled bubble is its tone at this
-// alpha laid over the surface, and the selected answer's border the accent
-// at PICKED_ALPHA.
 export const FILL_ALPHA = "2e";
 export const PICKED_ALPHA = "80";
 export const STRIPE = 3;
@@ -250,22 +254,14 @@ export const MEASURE_SIZE = 11.5;
 
 const px = (n) => `${n}px`;
 
-export function bubbleTone(t, tone) {
-  const own = copperColors(t) ? t[`copper-${tone}`] : undefined;
-  return own ?? t[COPPER_HUES[tone]] ?? t.accent;
-}
-
-export function bubbleFill(t, tone) {
-  if (copperColors(t)) return t[copperKey(tone, 4)];
-  return layered(t[COPPER_HUES[tone]], FILL_ALPHA, t.surface, t.raised);
-}
-
-export const workingText = (t) => (copperColors(t) ? t[copperKey("orange", "text")] : t.working);
-export const blockedText = (t) => (copperColors(t) ? t[copperKey("red", "text")] : t.blocked);
-export const cardGround = (t) => (copperColors(t) ? t[copperKey("neutral", 4)] : t.raised);
+export const bubbleTone = (t, tone) => copperOr(t, copperKey(tone), t[COPPER_HUES[tone]] ?? t.accent);
+export const bubbleFill = (t, tone) => copperOr(t, copperKey(tone, 4), layered(t[COPPER_HUES[tone]], FILL_ALPHA, t.surface, t.raised));
+export const workingText = (t) => copperOr(t, copperKey("orange", "text"), t.working);
+export const blockedText = (t) => copperOr(t, copperKey("red", "text"), t.blocked);
+export const cardGround = (t) => copperOr(t, copperKey("neutral", 4), t.raised);
 export const pickedLine = (t) => tint(t.accent, PICKED_ALPHA);
 
-// herdr's side bar marks: a ring waits, grey is done, working runs, blocked failed.
+// A ring waits, as an idle agent's mark in herdr's side bar.
 export function dot(t, state) {
   const el = div().flex_none().w(DOT).h(DOT).rounded(DOT / 2);
   if (state === "idle") return el.border(1.5).border_color(t.dim);
@@ -276,7 +272,7 @@ export function dot(t, state) {
 export const chevron = (t, open) => div().text_size(10).text_color(t.dim).child(open ? "▾" : "▸");
 
 // A status text's name wraps (`wraps`): it says why, and a cut would lose it.
-export function drawLine(t, mono, { id, mark, name, detail = "", measure = null, lit = false, uiName = false, uiDetail = false, wraps = false, fill = true }) {
+export function drawLine({ t, mono }, { id, mark, name, detail = "", measure = null, lit = false, uiName = false, uiDetail = false, wraps = false, fill = true }) {
   const font = (el, ui) => (ui ? el.text_size(LINE_UI_SIZE) : el.font_family(mono).text_size(LINE_SIZE));
   const nameEl = font(div().line_height(px(LINE_HEIGHT)).text_color(lit ? t.foreground : t.muted), uiName)
     .map((el) => (wraps ? el.flex_shrink(1).min_w(0) : el.flex_none()))
@@ -289,12 +285,41 @@ export function drawLine(t, mono, { id, mark, name, detail = "", measure = null,
       .children(Array.isArray(measure) ? measure : [div().font_family(mono).text_size(MEASURE_SIZE).text_color(t.dim).child(measure)])));
 }
 
-export function chatButton(t, id, label, solid, action, mark = null) {
-  return h_flex().id(id).flex_none().h(26).px(10).gap(7).items_center().rounded(6).text_size(12).font_medium().cursor_pointer()
-    .bg(solid ? t.foreground : t.raised).text_color(solid ? t.surface : t.foreground)
-    .hover((s) => s.opacity(0.85))
-    .on_click((_e, cx) => action(cx))
-    .when(Boolean(mark), (el) => el.child(mark))
+export const statusLine = (look, { id, text, state = "failed", fill = true }) =>
+  drawLine(look, { id, mark: dot(look.t, state), name: text, uiName: true, wraps: true, fill });
+
+// ==== lib/button.js ====
+
+export const COMPACT_HEIGHT = 26;
+
+// A button; `primary` is the solid one. A disabled one ignores clicks.
+export function button(t, id, label, primary, action, { disabled = false, compact = false, mark = null } = {}) {
+  const click = (_e, cx) => {
+    if (!disabled) action(cx);
+  };
+  if (compact) {
+    return h_flex().id(id).flex_none().h(COMPACT_HEIGHT).px(10).gap(7).items_center().rounded(6).text_size(12).font_medium().cursor_pointer()
+      .when(disabled, (el) => el.opacity(0.5))
+      .bg(primary ? t.foreground : t.raised)
+      .text_color(primary ? t.surface : t.foreground)
+      .hover((s) => s.opacity(0.85))
+      .on_click(click)
+      .when(Boolean(mark), (el) => el.child(mark))
+      .child(label);
+  }
+  return div()
+    .id(id)
+    .px(12)
+    .py(7)
+    .rounded(6)
+    .text_size(12)
+    .cursor_pointer()
+    .opacity(disabled ? 0.5 : 1)
+    .bg(primary ? t.solid : t.raised)
+    .text_color(primary ? t.solid_foreground : t.foreground)
+    .when(primary, (el) => el.font_semibold())
+    .hover((s) => s.bg(primary ? t.accent : t.hover))
+    .on_click(click)
     .child(label);
 }
 
@@ -670,7 +695,8 @@ export class Field {
     return [...shown, ...this.outbox.filter((m) => m.state === "failed" && !ids.has(m.id)).map((m) => ({ ...m, local: true }))];
   }
 
-  message(m, t, mono) {
+  message(m, look) {
+    const { t } = look;
     const id = `campfire-message-${m.id}`;
     const action = (key, label, run) => ({ key, label, run });
     const actions = [
@@ -679,7 +705,7 @@ export class Field {
       (m.local || this.offers(VERBS.discard)) && action("discard", FIELD_TEXT.discard, (cx) => this.takeOut(m, VERBS.discard, cx)),
     ].filter(Boolean);
     const queued = m.state === "queued";
-    return drawLine(t, mono, {
+    return drawLine(look, {
       id,
       mark: dot(t, queued ? "idle" : "failed"),
       name: queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? ""),
@@ -691,7 +717,8 @@ export class Field {
     });
   }
 
-  draw(t, mono, column, padding, approvalRows) {
+  draw(look, column, padding, approvalRows) {
+    const { t } = look;
     const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
@@ -703,9 +730,9 @@ export class Field {
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
-      ? chatButton(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), dot(t, "working"))
-      : sends && !locked && chatButton(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
-    const foot = h_flex().w_full().min_h(26).items_center().justify_end().when(Boolean(control), (el) => el.child(control));
+      ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), { compact: true, mark: dot(t, "working") })
+      : sends && !locked && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx), { compact: true });
+    const foot = h_flex().w_full().min_h(COMPACT_HEIGHT).items_center().justify_end().when(Boolean(control), (el) => el.child(control));
     const box = v_flex().id("campfire-field").w_full().gap(10).pl(14).pr(10).pt(10).pb(8).rounded(10).border(1)
       .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
@@ -722,7 +749,7 @@ export class Field {
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).pt(6).pb(16).flex_none()
       .child(v_flex().w_full().max_w(column).gap(10)
         .children(approvalRows)
-        .children(above.map((m) => this.message(m, t, mono)))
+        .children(above.map((m) => this.message(m, look)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .when(sends || Boolean(control), (el) => el.child(row)));
   }
@@ -835,7 +862,7 @@ export class Approvals {
     return /^[1-9]$/.test(key) ? choices[Number(key) - 1] : undefined;
   }
 
-  answer(t, mono, ground, approval, choice, i) {
+  answer({ t, mono }, ground, approval, choice, i) {
     const picked = i === this.selected;
     return h_flex().id(`campfire-approval-${choice}`).w_full().gap(10).items_start().px(8).py(5).rounded(6).border(1).cursor_pointer()
       .border_color(picked ? pickedLine(t) : ground).when(picked, (el) => el.bg(t.selected))
@@ -845,7 +872,8 @@ export class Approvals {
       .child(div().flex_1().min_w(0).text_size(13).line_height("20px").text_color(t.foreground).child(APPROVAL_TEXT[choice](approval.rule)));
   }
 
-  draw(t, mono) {
+  draw(look) {
+    const { t, mono } = look;
     const problem = this.problem ? [div().id("campfire-approval-problem").text_size(12).text_color(t.muted).child(this.problem)] : [];
     const approval = this.current();
     if (!approval) return problem;
@@ -871,7 +899,7 @@ export class Approvals {
       .child(head)
       .child(div().relative().w_full().child(input).child(Scrollbar.vertical(inputId).absolute().inset_0()))
       .child(div().id("campfire-approval-question").text_size(14).font_medium().line_height("21px").text_color(t.foreground).child(APPROVAL_TEXT.question))
-      .child(v_flex().w_full().gap(2).children(approval.choices.map((choice, i) => this.answer(t, mono, ground, approval, choice, i))));
+      .child(v_flex().w_full().gap(2).children(approval.choices.map((choice, i) => this.answer(look, ground, approval, choice, i))));
     return [...problem, box];
   }
 }
@@ -1730,22 +1758,24 @@ function thinkingMark(row, t, folded) {
   return hasText(row) ? chevron(t, !folded) : dot(t, "done");
 }
 
-function drawThinking(row, t, prefix, folded, mono) {
+function drawThinking(row, prefix, folded, look) {
+  const { t } = look;
   const running = row.ms === undefined;
   return v_flex().w_full()
-    .child(drawLine(t, mono, { mark: thinkingMark(row, t, folded), name: running ? THINKING_NOW : THOUGHT, measure: running ? null : seconds(row.ms), lit: running }))
+    .child(drawLine(look, { mark: thinkingMark(row, t, folded), name: running ? THINKING_NOW : THOUGHT, measure: running ? null : seconds(row.ms), lit: running }))
     .when(hasText(row) && (running || !folded), (el) =>
       el.child(div().w_full().max_w(THINKING_WIDTH).pl(MARK_WIDTH + LINE_GAP).pt(1).pb(6).text_size(THINKING_SIZE).line_height(`${THINKING_LINE}px`).text_color(t.muted)
         .child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true))));
 }
 
-export function drawWorking(t, mono) {
+export function drawWorking({ t, mono }) {
   return h_flex().w_full().h(WORKING_HEIGHT).gap(LINE_GAP).items_center().font_family(mono).text_size(LINE_SIZE).text_color(workingText(t))
     .child(image(FIRE).w(FIRE_WIDTH).h(WORKING_HEIGHT).flex_none())
     .child(WORKING);
 }
 
-function drawBubble(row, t, look) {
+function drawBubble(row, look) {
+  const { t } = look;
   const right = look.bubbleSide === "right";
   const fill = look.bubbleLook === "fill";
   const text = div().text_size(row.command ? COMMAND_SIZE : BUBBLE_SIZE).line_height(`${BUBBLE_LINE}px`).text_color(t.foreground)
@@ -1760,10 +1790,10 @@ function drawBubble(row, t, look) {
   return h_flex().w_full().map((el) => (right ? el.justify_end() : el.justify_start())).child(bubble);
 }
 
-export function drawRow(row, t, prefix, folded, look) {
-  if (row.kind === "user") return drawBubble(row, t, look);
-  if (row.kind === "thinking") return drawThinking(row, t, prefix, folded, look.mono);
-  return div().w_full().text_size(ANSWER_SIZE).line_height(`${ANSWER_LINE}px`).text_color(t.foreground)
+export function drawRow(row, prefix, folded, look) {
+  if (row.kind === "user") return drawBubble(row, look);
+  if (row.kind === "thinking") return drawThinking(row, prefix, folded, look);
+  return div().w_full().text_size(ANSWER_SIZE).line_height(`${ANSWER_LINE}px`).text_color(look.t.foreground)
     .child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true));
 }
 
@@ -1801,7 +1831,6 @@ export const THINKING = ["shown", "folds", "hidden"];
 export const STARTS = ["chat", "terminal"];
 export const BUBBLE_SIDES = ["left", "right"];
 export const BUBBLE_LOOKS = ["stripe", "fill"];
-// copper's hues but orange and red, which mean running and needing the person.
 export const BUBBLE_TONES = ["blue", "violet", "teal", "green", "yellow"];
 export const CHAT_DEFAULTS = { thinking: "folds", start: "chat", bubbleSide: "left", bubbleLook: "stripe", bubbleTone: "blue" };
 const CHOICES = { thinking: THINKING, start: STARTS, bubbleSide: BUBBLE_SIDES, bubbleLook: BUBBLE_LOOKS, bubbleTone: BUBBLE_TONES };
@@ -2303,23 +2332,23 @@ export default class Campfire extends View {
     return this.listWidth || COLUMN + 2 * LIST_PADDING;
   }
 
-  wrap(row, t, prefix = "row", folded = this.folded(row)) {
+  wrap(row, prefix = "row", folded = this.folded(row)) {
     return h_flex().w_full().justify_center().px(LIST_PADDING).py(ROW_GAP / 2)
       .when(this.turns.has(row.id), (el) => el.pt(TURN_GAP - ROW_GAP / 2))
-      .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(t, this.look.mono) : drawRow(row, t, prefix, folded, this.look)));
+      .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(this.look) : drawRow(row, prefix, folded, this.look)));
   }
 
-  item({ row, folded }, t) {
-    return row.id === END_ID ? div() : this.wrap(row, t, "row", folded);
+  item({ row, folded }) {
+    return row.id === END_ID ? div() : this.wrap(row, "row", folded);
   }
 
   // herdr-shell materialize.rs SizeObserver (v0.1.20) reports a size only when it changes under the id: a new id asks again.
-  measure(row, t, column, width) {
+  measure(row, column, width) {
     const key = this.measureKey(row);
     const folded = this.folded(row);
     const observer = key in this.heights ? "watched" : (this.reports[key]?.round ?? 0);
     return div().id(`measure-${key}`).relative().w(width).flex_none()
-      .child(this.wrap(row, t, "measure", folded))
+      .child(this.wrap(row, "measure", folded))
       .child(div().id(`measure-${key}:${observer}`).absolute().inset_0()
         .on_size_change((size, cx) => this.measured(row, key, folded, column, width, size, cx)));
   }
@@ -2331,7 +2360,7 @@ export default class Campfire extends View {
     return { ...drawn, size: (this.lastHeight[row.id] ?? ESTIMATED_HEIGHT) + ROW_GAP };
   }
 
-  list(t) {
+  list() {
     const rows = this.rows;
     const width = this.width();
     const column = Math.min(COLUMN, width - 2 * LIST_PADDING);
@@ -2352,12 +2381,12 @@ export default class Campfire extends View {
     let body = v_flex().id("campfire-list").relative().flex_1().min_h(0).w_full()
       .track_focus(this.listFocus).on_key_down((e, cx) => this.listKey(e, cx))
       .when(!ready, (el) => el.invisible())
-      .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item, t)))
+      .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item)))
         .track_scroll(this.scroll).on_item_click((id, cx) => this.toggle(id, cx)).size_full())
       .child(Scrollbar.vertical("campfire-rows").absolute().inset_0());
     if (measured.length) {
       body = body.child(v_flex().id("campfire-measure").absolute().top(0).left(MEASURE_OFFSET).w(width)
-        .children(measured.map((row) => this.measure(row, t, column, width))));
+        .children(measured.map((row) => this.measure(row, column, width))));
     }
     return body;
   }
@@ -2372,18 +2401,14 @@ export default class Campfire extends View {
     return this.status === "failed" || (this.status === "ready" && this.dropped) ? "failed" : "idle";
   }
 
-  statusLine(t, text, state, fill = true) {
-    return drawLine(t, this.look.mono, { mark: dot(t, state), name: text, uiName: true, wraps: true, fill });
-  }
-
-  notice(t) {
+  notice() {
     return v_flex().id("campfire-notice").flex_1().items_center().justify_center().px(LIST_PADDING)
-      .child(h_flex().max_w(COLUMN).child(this.statusLine(t, this.noticeText(), this.noticeState(), false)));
+      .child(h_flex().max_w(COLUMN).child(statusLine(this.look, { text: this.noticeText(), state: this.noticeState(), fill: false })));
   }
 
-  line(id, text, t, state = "failed") {
+  line(id, text, state = "failed") {
     return h_flex().id(id).w_full().justify_center().px(LIST_PADDING).py(2).flex_none()
-      .child(div().w_full().max_w(COLUMN).child(this.statusLine(t, text, state)));
+      .child(div().w_full().max_w(COLUMN).child(statusLine(this.look, { text, state })));
   }
 
   render() {
@@ -2391,17 +2416,17 @@ export default class Campfire extends View {
     this.drawnAt = Date.now();
     this.followKeyboard();
     const t = theme();
-    this.look = { ...this.chosen, mono: monoFont() };
+    this.look = { ...this.chosen, t, mono: monoFont() };
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
     return v_flex().id("campfire").size_full().bg(t.surface)
       .on_size_change((size, cx) => this.resize(size, cx))
-      .child(shown ? this.list(t) : this.notice(t))
-      .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped), t)))
-      .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
-      .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
-      .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
-      .when(ready && !this.live.connected, (el) => el.child(this.line("campfire-no-live", NOTICES.noLive, t, "idle")))
-      .when(ready, (el) => el.child(this.field.draw(t, this.look.mono, COLUMN, LIST_PADDING, this.approvals.draw(t, this.look.mono))));
+      .child(shown ? this.list() : this.notice())
+      .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped))))
+      .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable))))
+      .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem)))
+      .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem)))
+      .when(ready && !this.live.connected, (el) => el.child(this.line("campfire-no-live", NOTICES.noLive, "idle")))
+      .when(ready, (el) => el.child(this.field.draw(this.look, COLUMN, LIST_PADDING, this.approvals.draw(this.look))));
   }
 }

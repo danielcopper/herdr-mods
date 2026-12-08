@@ -3,7 +3,8 @@ import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { Stopper } from "./stopper.js";
-import { LINE_SIZE, chatButton, dot, drawLine } from "./look.js";
+import { LINE_SIZE, dot, drawLine } from "./look.js";
+import { COMPACT_HEIGHT, button } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
 export const FIELD_ROWS = 8;
@@ -332,7 +333,8 @@ export class Field {
     return [...shown, ...this.outbox.filter((m) => m.state === "failed" && !ids.has(m.id)).map((m) => ({ ...m, local: true }))];
   }
 
-  message(m, t, mono) {
+  message(m, look) {
+    const { t } = look;
     const id = `campfire-message-${m.id}`;
     const action = (key, label, run) => ({ key, label, run });
     const actions = [
@@ -341,7 +343,7 @@ export class Field {
       (m.local || this.offers(VERBS.discard)) && action("discard", FIELD_TEXT.discard, (cx) => this.takeOut(m, VERBS.discard, cx)),
     ].filter(Boolean);
     const queued = m.state === "queued";
-    return drawLine(t, mono, {
+    return drawLine(look, {
       id,
       mark: dot(t, queued ? "idle" : "failed"),
       name: queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? ""),
@@ -353,7 +355,8 @@ export class Field {
     });
   }
 
-  draw(t, mono, column, padding, approvalRows) {
+  draw(look, column, padding, approvalRows) {
+    const { t } = look;
     const above = this.shownAbove();
     const problems = [
       ["campfire-field-problem", this.problem],
@@ -365,9 +368,9 @@ export class Field {
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
-      ? chatButton(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), dot(t, "working"))
-      : sends && !locked && chatButton(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
-    const foot = h_flex().w_full().min_h(26).items_center().justify_end().when(Boolean(control), (el) => el.child(control));
+      ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), { compact: true, mark: dot(t, "working") })
+      : sends && !locked && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx), { compact: true });
+    const foot = h_flex().w_full().min_h(COMPACT_HEIGHT).items_center().justify_end().when(Boolean(control), (el) => el.child(control));
     const box = v_flex().id("campfire-field").w_full().gap(10).pl(14).pr(10).pt(10).pb(8).rounded(10).border(1)
       .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface)
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
@@ -384,7 +387,7 @@ export class Field {
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).pt(6).pb(16).flex_none()
       .child(v_flex().w_full().max_w(column).gap(10)
         .children(approvalRows)
-        .children(above.map((m) => this.message(m, t, mono)))
+        .children(above.map((m) => this.message(m, look)))
         .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
         .when(sends || Boolean(control), (el) => el.child(row)));
   }

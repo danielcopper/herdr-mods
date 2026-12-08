@@ -285,13 +285,20 @@ export function layered(top, alpha, ground, fallback) {
 export const ANSI_COPPER = Object.fromEntries(Object.entries(COPPER_HUES).map(([color, tone]) => [tone, color]));
 const COPPER_COLORS = [...Object.values(ANSI_COPPER), "neutral"];
 const COPPER_KEYS = [3, 4, "text"];
-export const copperKey = (color, key) => `copper-${color}-${key}`;
+export const copperKey = (color, key) => (key === undefined ? `copper-${color}` : `copper-${color}-${key}`);
 
-// Whether the theme `t` carries every copper color the mods take, each an
+// Whether the theme `t` carries every copper step and text color the mods take, each an
 // opaque #rrggbb. One answer for the whole theme: a theme that misses one (a
 // copper theme before v0.4.0, without text colors) draws in its own colors
 // and their tints throughout.
 export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
+
+// Asked once per theme object: herdr's theme() gives a new one each render.
+const copperThemes = new WeakMap();
+export function copperOr(t, key, own) {
+  if (!copperThemes.has(t)) copperThemes.set(t, copperColors(t));
+  return copperThemes.get(t) ? (t[key] ?? own) : own;
+}
 
 // ==== src/lasso/shared.js ====
 
@@ -6565,8 +6572,7 @@ export const layers = { boardLayer, showTab, leaveLayer };
 // the color an Epic by its title takes (which items are one: cardType and
 // epicLabel in shared.js); the board's colors in a theme, its palette
 // (paletteOf); and how strong the tints are on a theme without copper's
-// colors. tint, which the rest of the board tints with too, and copper's
-// hues are in lib/colors.js, which campfire shares.
+// colors.
 // Which theme name a status or a state has, its source says (GITHUB_COLORS,
 // CATEGORY_COLORS), and a PR list section's, the settings file
 // (SECTION_TONES in shared.js); the selected look, border and background, is
@@ -6873,8 +6879,23 @@ export const unzoomed = (px) => px / (Number(settings()?.zoom) || 1);
 
 // ==== lib/button.js ====
 
+export const COMPACT_HEIGHT = 26;
+
 // A button; `primary` is the solid one. A disabled one ignores clicks.
-export function button(t, id, label, primary, action, disabled = false) {
+export function button(t, id, label, primary, action, { disabled = false, compact = false, mark = null } = {}) {
+  const click = (_e, cx) => {
+    if (!disabled) action(cx);
+  };
+  if (compact) {
+    return h_flex().id(id).flex_none().h(COMPACT_HEIGHT).px(10).gap(7).items_center().rounded(6).text_size(12).font_medium().cursor_pointer()
+      .when(disabled, (el) => el.opacity(0.5))
+      .bg(primary ? t.foreground : t.raised)
+      .text_color(primary ? t.surface : t.foreground)
+      .hover((s) => s.opacity(0.85))
+      .on_click(click)
+      .when(Boolean(mark), (el) => el.child(mark))
+      .child(label);
+  }
   return div()
     .id(id)
     .px(12)
@@ -6887,9 +6908,7 @@ export function button(t, id, label, primary, action, disabled = false) {
     .text_color(primary ? t.solid_foreground : t.foreground)
     .when(primary, (el) => el.font_semibold())
     .hover((s) => s.bg(primary ? t.accent : t.hover))
-    .on_click((_e, cx) => {
-      if (!disabled) action(cx);
-    })
+    .on_click(click)
     .child(label);
 }
 
@@ -11058,8 +11077,8 @@ export const startModal = {
             .border_t(1)
             .border_color(t.border)
             .child(div().flex_1().text_size(12).text_color(t.muted).child(m.busy ?? hint))
-            .child(button(t, "start-cancel", "Abbrechen Esc", false, (cx) => b.closeModal(cx), Boolean(m.busy)))
-            .child(button(t, "start-go", "Starten ↵", true, (cx) => startModal.start(b, cx), Boolean(m.busy))),
+            .child(button(t, "start-cancel", "Abbrechen Esc", false, (cx) => b.closeModal(cx), { disabled: Boolean(m.busy) }))
+            .child(button(t, "start-go", "Starten ↵", true, (cx) => startModal.start(b, cx), { disabled: Boolean(m.busy) })),
         ),
       listShield(b),
     );

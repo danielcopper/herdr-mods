@@ -28,22 +28,24 @@ function thinkingMark(row, t, folded) {
   return hasText(row) ? chevron(t, !folded) : dot(t, "done");
 }
 
-function drawThinking(row, t, prefix, folded, mono) {
+function drawThinking(row, prefix, folded, look) {
+  const { t } = look;
   const running = row.ms === undefined;
   return v_flex().w_full()
-    .child(drawLine(t, mono, { mark: thinkingMark(row, t, folded), name: running ? THINKING_NOW : THOUGHT, measure: running ? null : seconds(row.ms), lit: running }))
+    .child(drawLine(look, { mark: thinkingMark(row, t, folded), name: running ? THINKING_NOW : THOUGHT, measure: running ? null : seconds(row.ms), lit: running }))
     .when(hasText(row) && (running || !folded), (el) =>
       el.child(div().w_full().max_w(THINKING_WIDTH).pl(MARK_WIDTH + LINE_GAP).pt(1).pb(6).text_size(THINKING_SIZE).line_height(`${THINKING_LINE}px`).text_color(t.muted)
         .child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true))));
 }
 
-export function drawWorking(t, mono) {
+export function drawWorking({ t, mono }) {
   return h_flex().w_full().h(WORKING_HEIGHT).gap(LINE_GAP).items_center().font_family(mono).text_size(LINE_SIZE).text_color(workingText(t))
     .child(image(FIRE).w(FIRE_WIDTH).h(WORKING_HEIGHT).flex_none())
     .child(WORKING);
 }
 
-function drawBubble(row, t, look) {
+function drawBubble(row, look) {
+  const { t } = look;
   const right = look.bubbleSide === "right";
   const fill = look.bubbleLook === "fill";
   const text = div().text_size(row.command ? COMMAND_SIZE : BUBBLE_SIZE).line_height(`${BUBBLE_LINE}px`).text_color(t.foreground)
@@ -58,9 +60,9 @@ function drawBubble(row, t, look) {
   return h_flex().w_full().map((el) => (right ? el.justify_end() : el.justify_start())).child(bubble);
 }
 
-export function drawRow(row, t, prefix, folded, look) {
-  if (row.kind === "user") return drawBubble(row, t, look);
-  if (row.kind === "thinking") return drawThinking(row, t, prefix, folded, look.mono);
-  return div().w_full().text_size(ANSWER_SIZE).line_height(`${ANSWER_LINE}px`).text_color(t.foreground)
+export function drawRow(row, prefix, folded, look) {
+  if (row.kind === "user") return drawBubble(row, look);
+  if (row.kind === "thinking") return drawThinking(row, prefix, folded, look);
+  return div().w_full().text_size(ANSWER_SIZE).line_height(`${ANSWER_LINE}px`).text_color(look.t.foreground)
     .child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true));
 }

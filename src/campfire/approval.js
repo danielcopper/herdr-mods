@@ -108,7 +108,7 @@ export class Approvals {
     return /^[1-9]$/.test(key) ? choices[Number(key) - 1] : undefined;
   }
 
-  answer(t, mono, ground, approval, choice, i) {
+  answer({ t, mono }, ground, approval, choice, i) {
     const picked = i === this.selected;
     return h_flex().id(`campfire-approval-${choice}`).w_full().gap(10).items_start().px(8).py(5).rounded(6).border(1).cursor_pointer()
       .border_color(picked ? pickedLine(t) : ground).when(picked, (el) => el.bg(t.selected))
@@ -118,7 +118,8 @@ export class Approvals {
       .child(div().flex_1().min_w(0).text_size(13).line_height("20px").text_color(t.foreground).child(APPROVAL_TEXT[choice](approval.rule)));
   }
 
-  draw(t, mono) {
+  draw(look) {
+    const { t, mono } = look;
     const problem = this.problem ? [div().id("campfire-approval-problem").text_size(12).text_color(t.muted).child(this.problem)] : [];
     const approval = this.current();
     if (!approval) return problem;
@@ -144,7 +145,7 @@ export class Approvals {
       .child(head)
       .child(div().relative().w_full().child(input).child(Scrollbar.vertical(inputId).absolute().inset_0()))
       .child(div().id("campfire-approval-question").text_size(14).font_medium().line_height("21px").text_color(t.foreground).child(APPROVAL_TEXT.question))
-      .child(v_flex().w_full().gap(2).children(approval.choices.map((choice, i) => this.answer(t, mono, ground, approval, choice, i))));
+      .child(v_flex().w_full().gap(2).children(approval.choices.map((choice, i) => this.answer(look, ground, approval, choice, i))));
     return [...problem, box];
   }
 }

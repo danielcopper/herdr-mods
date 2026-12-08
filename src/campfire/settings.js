@@ -6,7 +6,6 @@ export const THINKING = ["shown", "folds", "hidden"];
 export const STARTS = ["chat", "terminal"];
 export const BUBBLE_SIDES = ["left", "right"];
 export const BUBBLE_LOOKS = ["stripe", "fill"];
-// copper's hues but orange and red, which mean running and needing the person.
 export const BUBBLE_TONES = ["blue", "violet", "teal", "green", "yellow"];
 export const CHAT_DEFAULTS = { thinking: "folds", start: "chat", bubbleSide: "left", bubbleLook: "stripe", bubbleTone: "blue" };
 const CHOICES = { thinking: THINKING, start: STARTS, bubbleSide: BUBBLE_SIDES, bubbleLook: BUBBLE_LOOKS, bubbleTone: BUBBLE_TONES };

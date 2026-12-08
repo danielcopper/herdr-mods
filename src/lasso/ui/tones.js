@@ -3,8 +3,7 @@
 // the color an Epic by its title takes (which items are one: cardType and
 // epicLabel in shared.js); the board's colors in a theme, its palette
 // (paletteOf); and how strong the tints are on a theme without copper's
-// colors. tint, which the rest of the board tints with too, and copper's
-// hues are in lib/colors.js, which campfire shares.
+// colors.
 // Which theme name a status or a state has, its source says (GITHUB_COLORS,
 // CATEGORY_COLORS), and a PR list section's, the settings file
 // (SECTION_TONES in shared.js); the selected look, border and background, is
