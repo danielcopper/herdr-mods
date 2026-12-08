@@ -2925,6 +2925,24 @@ test("colour means state: a running thinking's dot is in working, the working li
   assert.deepEqual(byId(plain, "campfire-approval-once").with.border_color, [`${CAT.accent.slice(0, 7)}80`]);
 });
 
+test("a copper theme that lacks one of the copper colors the chat takes draws in the theme's own colors throughout", async () => {
+  const partial = { ...DARK };
+  delete partial["copper-violet-text"];
+  const live = await liveChat();
+  live.host.colors = partial;
+  assert.deepEqual(find(drawnRow(live.view, chat.WORKING_ID), (e) => e.kids.includes(chat.WORKING)).with.text_color, [DARK.working]);
+  const open = await liveChat({}, APPROVALS.open);
+  open.host.colors = partial;
+  const box = approvalBox(open.view);
+  assert.deepEqual([box.with.bg, find(byId(box, "campfire-approval-head"), (e) => e.kids.includes(chat.APPROVAL_TEXT.label)).with.text_color], [[DARK.raised], [DARK.blocked]]);
+  const filled = await loadedChat({ settingsText: '{"bubbleLook":"fill"}' });
+  filled.host.colors = partial;
+  const tinted = bubbleIn(drawnRow(filled.view, "u1")).with.bg[0];
+  const [own, ground] = [rgbOf(DARK.ansi4), rgbOf(DARK.surface)];
+  assert.notEqual(tinted, DARK["copper-blue-4"]);
+  assert.ok(rgbOf(tinted).every((c, i) => c >= Math.min(own[i], ground[i]) && c <= Math.max(own[i], ground[i])), "blue's tint over the surface");
+});
+
 test("only what runs moves: the dot of a running thinking and of \"Stop\" pulse by opacity, the fire burns; a finished thinking, a queued message, the field and the status lines stand still", async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.queued);
   const { view } = live;
@@ -3046,6 +3064,9 @@ test("the field's and an approval's problems draw as the line too: a blocked dot
   const unbound = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - 1 } }, SENT_MESSAGES.served.stopped);
   assert.deepEqual(markOf(byId(unbound.view.render(), "campfire-field-keys")).bg, [DARK.blocked], "campfire-field-keys");
   const live = await liveChat();
+  await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, unstopped: "campfire-claude kennt die laufende Antwort nicht" } });
+  assert.deepEqual(markOf(byId(live.view.render(), "campfire-field-unstopped")).bg, [DARK.blocked], "campfire-field-unstopped");
+  await polled(live, LIVE_ANSWER.served.thinking);
   live.host.field.type(WAITING_MESSAGE.text, live.cx);
   act(live.view, live.cx, chat.FIELD_ACTIONS.queueNext);
   await settle();
@@ -3101,5 +3122,5 @@ test("a row is measured anew when what its measure key carries changes: a bubble
   measureAll(turned.view, turned.cx, () => 40);
   turned.host.settingsText = '{"thinking":"hidden"}';
   await turned.cx.tick();
-  assert.deepEqual(measuring(turned.view.render()).map(rowIdOf), ["q2"], "no longer after another row, it starts no exchange");
+  assert.deepEqual(measuring(turned.view.render()).map(rowIdOf), ["q2"], "now right after another message of the person's, it starts no exchange");
 });
