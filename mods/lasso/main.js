@@ -245,6 +245,56 @@ export const firstLine = (text) => String(text ?? "").trim().split("\n")[0];
 export const andJoined = (texts) => lastJoined(texts, "und");
 export const orJoined = (texts) => lastJoined(texts, "oder");
 
+// ==== lib/colors.js ====
+
+// The colors lasso and campfire draw with beside a theme's own names:
+// copper's colors for mods, and tints of a theme's colors where it lacks them.
+// Each mod keeps its own look; what they share is copper's hues and how a
+// theme counts as copper's.
+
+// copper's hues by its names, each as the theme name a mod draws it in on a
+// theme without copper's colors (lasso's ui/tones.js says who takes orange's
+// ansi11).
+export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", violet: "ansi5", teal: "ansi6", orange: "ansi11" };
+
+// A theme color: #rrggbb, or #rrggbbaa (herdr's translucent surfaces); OPAQUE
+// only the first.
+export const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
+export const OPAQUE = /^#[0-9a-f]{6}$/i;
+export const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+// `hex` with `alpha`: its first six digits, so a color with alpha of its own
+// takes this one instead; anything else gives `fallback` (by default `hex`
+// as it is).
+export const tint = (hex, alpha, fallback = hex) => (HEX.test(hex ?? "") ? `${hex.slice(0, 7)}${alpha}` : fallback);
+
+// `top` (its first six digits) at `alpha` laid over the opaque `ground`, as
+// an opaque #rrggbb: the same color whatever lies under it. `fallback` where
+// `top` is no color or `ground` no opaque one.
+export function layered(top, alpha, ground, fallback) {
+  if (!HEX.test(top ?? "") || !OPAQUE.test(ground ?? "")) return fallback;
+  const a = parseInt(alpha, 16) / 255;
+  const under = channels(ground);
+  return `#${channels(top).map((c, i) => Math.round(c * a + under[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
+}
+
+// copper's colors for mods (copper-design's herdr port carries them as
+// copper-<color>-<key> since v0.4.0): of each base color, its tinted
+// backgrounds, step 3 at rest and step 4 beside it, and its text color
+// (copper-<color>-text), which reads at 4.5:1 or more on both and on the
+// theme's background. ANSI_COPPER names the copper color of each slot of
+// COPPER_HUES.
+export const ANSI_COPPER = Object.fromEntries(Object.entries(COPPER_HUES).map(([color, tone]) => [tone, color]));
+const COPPER_COLORS = [...Object.values(ANSI_COPPER), "neutral"];
+const COPPER_KEYS = [3, 4, "text"];
+export const copperKey = (color, key) => `copper-${color}-${key}`;
+
+// Whether the theme `t` carries every copper color the mods take, each an
+// opaque #rrggbb. One answer for the whole theme: a theme that misses one (a
+// copper theme before v0.4.0, without text colors) draws in its own colors
+// and their tints throughout.
+export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
+
 // ==== src/lasso/shared.js ====
 
 // What the board's modules share: its names, its error and how one is
@@ -380,11 +430,6 @@ export const otherLook = (state) => ({ state: String(state ?? "?").toLowerCase()
 export const DRAFT_REVIEW = "Entwurf";
 
 export const NOTIFIED = "ungelesen";
-
-// copper's hues by its names, each as the theme name the board draws it in
-// (ui/tones.js takes those to copper's colors and says who takes orange's
-// ansi11).
-export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", violet: "ansi5", teal: "ansi6", orange: "ansi11" };
 
 // The tones a PR list's section may take (the settings file, a section's
 // "tone"): copper's hues but orange, the mark's (ui/tones.js, markColor);
@@ -6516,8 +6561,9 @@ export const layers = { boardLayer, showTab, leaveLayer };
 // by its GitHub color's hue, and an issue type's, by its named color, with
 // the color an Epic by its title takes (which items are one: cardType and
 // epicLabel in shared.js); the board's colors in a theme, its palette
-// (paletteOf); how strong the tints are on a theme without copper's colors;
-// and tint, which the rest of the board tints with too.
+// (paletteOf); and how strong the tints are on a theme without copper's
+// colors. tint, which the rest of the board tints with too, and copper's
+// hues are in lib/colors.js, which campfire shares.
 // Which theme name a status or a state has, its source says (GITHUB_COLORS,
 // CATEGORY_COLORS), and a PR list section's, the settings file
 // (SECTION_TONES in shared.js); the selected look, border and background, is
@@ -6546,51 +6592,14 @@ export const CHIP_ALPHA = "1a";
 export const HEAD_ALPHA = "11";
 export const SELECTED_ALPHA = "14";
 
-// A theme color: #rrggbb, or #rrggbbaa (herdr's translucent surfaces); OPAQUE
-// only the first.
-const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
-const OPAQUE = /^#[0-9a-f]{6}$/i;
-const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-// `hex` with `alpha`: its first six digits, so a color with alpha of its own
-// takes this one instead; anything else gives `fallback` (by default `hex`
-// as it is).
-export const tint = (hex, alpha, fallback = hex) => (HEX.test(hex ?? "") ? `${hex.slice(0, 7)}${alpha}` : fallback);
-
-// `top` (its first six digits) at `alpha` laid over the opaque `ground`, as
-// an opaque #rrggbb: the same color whatever lies under it. `fallback` where
-// `top` is no color or `ground` no opaque one.
-export function layered(top, alpha, ground, fallback) {
-  if (!HEX.test(top ?? "") || !OPAQUE.test(ground ?? "")) return fallback;
-  const a = parseInt(alpha, 16) / 255;
-  const under = channels(ground);
-  return `#${channels(top).map((c, i) => Math.round(c * a + under[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
-}
-
-// copper's colors for mods that the board takes (copper-design's herdr port
-// carries them as copper-<color>-<key> since v0.4.0): of each base color,
-// its tinted backgrounds, step 3 at rest and step 4 beside it, and its text
-// color (copper-<color>-text), which reads at 4.5:1 or more on both and on
-// the theme's background.
-//
-// A tone's copper color is its ANSI slot's: copper's port lays ansi1 to
-// ansi6 out as red, green, yellow, blue, violet and teal, and a bright
-// variant counts as its plain one (chipTone), but for ansi11, which stands
-// for orange: GitHub's ORANGE takes it (GITHUB_COLORS), a label takes it
-// for copper's orange (hueTone), and the mark on a pull request the viewer
+// A tone's copper color is its ANSI slot's (ANSI_COPPER): copper's port lays
+// ansi1 to ansi6 out as red, green, yellow, blue, violet and teal, and a
+// bright variant counts as its plain one (chipTone), but for ansi11, which
+// stands for orange: GitHub's ORANGE takes it (GITHUB_COLORS), a label takes
+// it for copper's orange (hueTone), and the mark on a pull request the viewer
 // has to act on is drawn in it (markColor). Any other tone (muted, dim) is
-// the neutral. COPPER_HUES (shared.js) holds the slots by copper's names.
-const ANSI_COPPER = Object.fromEntries(Object.entries(COPPER_HUES).map(([color, tone]) => [tone, color]));
-const COPPER_COLORS = [...Object.values(ANSI_COPPER), "neutral"];
-const COPPER_KEYS = [3, 4, "text"];
-const copperKey = (color, key) => `copper-${color}-${key}`;
+// the neutral.
 const copperColor = (tone) => ANSI_COPPER[tone] ?? ANSI_COPPER[chipTone(tone)] ?? "neutral";
-
-// Whether the theme `t` carries every copper color the board takes, each an
-// opaque #rrggbb. One answer for the whole theme: a theme that misses one (a
-// copper theme before v0.4.0, without text colors) draws in its own colors
-// and their tints throughout.
-export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
 
 // Where a label's color turns from copper's red to its orange, as an OKLCH
 // hue in degrees: further toward orange than halfway between their text

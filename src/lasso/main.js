@@ -293,6 +293,7 @@ export * from "../../lib/text.js";
 export * from "../../lib/machine.js";
 export * from "../../lib/enter.js";
 export * from "../../lib/button.js";
+export * from "../../lib/colors.js";
 export * from "../../lib/spans.js";
 export * from "./scroll.js";
 export * from "./sources/github.js";

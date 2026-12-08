@@ -6,7 +6,8 @@
 // saved state takes.
 // parseGithubIssues (sources/github.js) builds the data.
 
-import { COPPER_HUES, foldedName, isText, repoShortName } from "../shared.js";
+import { foldedName, isText, repoShortName } from "../shared.js";
+import { COPPER_HUES } from "../../../lib/colors.js";
 import { packRows, unpackRows } from "../loading.js";
 import { sameNames } from "./board.js";
 import { countedSwitches, hidesRepo, repoGroups, repoLook } from "./list.js";
