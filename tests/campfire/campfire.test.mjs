@@ -3040,3 +3040,23 @@ test("the field's and an approval's problems draw as the line too: a blocked dot
   const [, waits] = byId((await liveChat({}, SENT_MESSAGES.served.queued)).view.render(), `campfire-message-${WAITING_MESSAGE.id}`).kids;
   assert.deepEqual([textOf(waits), waits.with.flex_none], [chat.FIELD_TEXT.queued, []], "a waiting one's short name keeps its width");
 });
+
+test("a sent message that starts an exchange keeps its measured height when the saved row takes its place", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  resized(view.render(), { width: 500, height: 800 }, cx);
+  measureAll(view, cx, () => 40);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  assert.match(measuring(view.render()).find((el) => rowIdOf(el) === id).with.id[0], /:turn:/, "it starts an exchange");
+  measureAll(view, cx, (el) => (rowIdOf(el) === id ? 70 : 40));
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sent, SENT_MESSAGE.id, id))));
+  await polled(live, SENT_MESSAGES.served.sentSaved, false);
+  const tree = view.render();
+  const list = listOf(tree);
+  const at = [...Array(list.count).keys()].find((i) => list.getKey(i) === "u4");
+  assert.deepEqual([measuring(tree).map(rowIdOf).includes("u4"), list.sizes[at]], [false, 70 + chat.ROW_GAP]);
+});

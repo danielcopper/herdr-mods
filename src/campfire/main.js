@@ -312,6 +312,7 @@ export default class Campfire extends View {
   // answer once saved) keeps that one's height.
   takeRows() {
     const before = this.rows;
+    const turnsBefore = this.turns;
     const served = [...this.saved, ...this.live.rows];
     const all = [...served, ...this.field.rowsBeside(new Set([...served, ...this.live.messages].map((r) => r.id)))];
     this.rows = this.chosen.thinking === "hidden" ? all.filter((row) => row.kind !== "thinking") : all;
@@ -327,7 +328,7 @@ export default class Campfire extends View {
       this.lastHeight[row.id] = this.lastHeight[was.id];
       const drawn = this.drawn[was.id];
       if (drawn) this.drawn[row.id] = { ...drawn, row: { ...drawn.row, id: row.id } };
-      const key = this.measureKey(was);
+      const key = this.measureKey(was, turnsBefore);
       if (key in this.heights) this.heights[this.measureKey(row)] = this.heights[key];
     }
   }
@@ -348,8 +349,8 @@ export default class Campfire extends View {
     cx.notify();
   }
 
-  measureKey(row) {
-    const key = `${row.id}:${row.text.length}${this.turns.has(row.id) ? ":turn" : ""}`;
+  measureKey(row, turns = this.turns) {
+    const key = `${row.id}:${row.text.length}${turns.has(row.id) ? ":turn" : ""}`;
     if (row.kind === "user") return `${key}:${this.chosen.bubbleLook}`;
     if (row.kind !== "thinking") return key;
     if (row.ms === undefined) return `${key}:now`;
