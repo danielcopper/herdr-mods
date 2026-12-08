@@ -259,7 +259,7 @@ export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue
 // only the first.
 export const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
 export const OPAQUE = /^#[0-9a-f]{6}$/i;
-export const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+export const channels = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
 // `hex` with `alpha`: its first six digits, so a color with alpha of its own
 // takes this one instead; anything else gives `fallback` (by default `hex`
@@ -271,7 +271,7 @@ export const tint = (hex, alpha, fallback = hex) => (HEX.test(hex ?? "") ? `${he
 // `top` is no color or `ground` no opaque one.
 export function layered(top, alpha, ground, fallback) {
   if (!HEX.test(top ?? "") || !OPAQUE.test(ground ?? "")) return fallback;
-  const a = parseInt(alpha, 16) / 255;
+  const a = Number.parseInt(alpha, 16) / 255;
   const under = channels(ground);
   return `#${channels(top).map((c, i) => Math.round(c * a + under[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
 }

@@ -197,7 +197,7 @@ export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue
 // only the first.
 export const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
 export const OPAQUE = /^#[0-9a-f]{6}$/i;
-export const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+export const channels = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
 // `hex` with `alpha`: its first six digits, so a color with alpha of its own
 // takes this one instead; anything else gives `fallback` (by default `hex`
@@ -209,7 +209,7 @@ export const tint = (hex, alpha, fallback = hex) => (HEX.test(hex ?? "") ? `${he
 // `top` is no color or `ground` no opaque one.
 export function layered(top, alpha, ground, fallback) {
   if (!HEX.test(top ?? "") || !OPAQUE.test(ground ?? "")) return fallback;
-  const a = parseInt(alpha, 16) / 255;
+  const a = Number.parseInt(alpha, 16) / 255;
   const under = channels(ground);
   return `#${channels(top).map((c, i) => Math.round(c * a + under[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
 }
@@ -1770,6 +1770,15 @@ export function drawWorking({ t, mono }) {
     .child(WORKING);
 }
 
+const filledBubble = (el, { t, bubbleTone: tone }, right) =>
+  el.px(14).rounded(12).bg(bubbleFill(t, tone)).map((b) => (right ? b.rounded_br(4) : b.rounded_bl(4)));
+
+function stripedBubble(el, { t, bubbleTone: tone }, right) {
+  const stripe = div().absolute().top(0).bottom(0).w(STRIPE).bg(bubbleTone(t, tone));
+  return el.rounded(8).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
+    .child(right ? stripe.right(0) : stripe.left(0));
+}
+
 function drawBubble(row, look) {
   const { t } = look;
   const right = look.bubbleSide === "right";
@@ -1778,10 +1787,7 @@ function drawBubble(row, look) {
     .when(Boolean(row.command), (el) => el.font_family(look.mono))
     .child(row.text);
   const bubble = div().relative().max_w(BUBBLE_WIDTH).py(9).overflow_hidden()
-    .map((el) => (fill
-      ? el.px(14).rounded(12).bg(bubbleFill(t, look.bubbleTone)).map((b) => (right ? b.rounded_br(4) : b.rounded_bl(4)))
-      : el.rounded(8).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
-        .child(div().absolute().top(0).bottom(0).w(STRIPE).bg(bubbleTone(t, look.bubbleTone)).map((s) => (right ? s.right(0) : s.left(0))))))
+    .map((el) => (fill ? filledBubble(el, look, right) : stripedBubble(el, look, right)))
     .child(text);
   return h_flex().w_full().map((el) => (right ? el.justify_end() : el.justify_start())).child(bubble);
 }

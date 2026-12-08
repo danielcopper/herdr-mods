@@ -44,6 +44,15 @@ export function drawWorking({ t, mono }) {
     .child(WORKING);
 }
 
+const filledBubble = (el, { t, bubbleTone: tone }, right) =>
+  el.px(14).rounded(12).bg(bubbleFill(t, tone)).map((b) => (right ? b.rounded_br(4) : b.rounded_bl(4)));
+
+function stripedBubble(el, { t, bubbleTone: tone }, right) {
+  const stripe = div().absolute().top(0).bottom(0).w(STRIPE).bg(bubbleTone(t, tone));
+  return el.rounded(8).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
+    .child(right ? stripe.right(0) : stripe.left(0));
+}
+
 function drawBubble(row, look) {
   const { t } = look;
   const right = look.bubbleSide === "right";
@@ -52,10 +61,7 @@ function drawBubble(row, look) {
     .when(Boolean(row.command), (el) => el.font_family(look.mono))
     .child(row.text);
   const bubble = div().relative().max_w(BUBBLE_WIDTH).py(9).overflow_hidden()
-    .map((el) => (fill
-      ? el.px(14).rounded(12).bg(bubbleFill(t, look.bubbleTone)).map((b) => (right ? b.rounded_br(4) : b.rounded_bl(4)))
-      : el.rounded(8).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
-        .child(div().absolute().top(0).bottom(0).w(STRIPE).bg(bubbleTone(t, look.bubbleTone)).map((s) => (right ? s.right(0) : s.left(0))))))
+    .map((el) => (fill ? filledBubble(el, look, right) : stripedBubble(el, look, right)))
     .child(text);
   return h_flex().w_full().map((el) => (right ? el.justify_end() : el.justify_start())).child(bubble);
 }
