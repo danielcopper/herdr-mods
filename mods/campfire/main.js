@@ -709,6 +709,7 @@ export class Field {
       id,
       mark: dot(t, queued ? "idle" : "failed"),
       name: queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? ""),
+      wraps: !queued,
       detail: m.text.split("\n")[0],
       uiDetail: true,
       lit: true,
@@ -721,10 +722,10 @@ export class Field {
     const { t } = look;
     const above = this.shownAbove();
     const problems = [
-      ["campfire-field-problem", this.problem],
-      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped)],
-      ["campfire-field-keys", this.keysProblem],
-      ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
+      ["campfire-field-problem", this.problem, "failed"],
+      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped), "failed"],
+      ["campfire-field-keys", this.keysProblem, "failed"],
+      ["campfire-field-armed", this.armed && FIELD_TEXT.armed, "idle"],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
@@ -750,7 +751,7 @@ export class Field {
       .child(v_flex().w_full().max_w(column).gap(10)
         .children(approvalRows)
         .children(above.map((m) => this.message(m, look)))
-        .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
+        .children(problems.map(([id, text, state]) => statusLine(look, { id, text, state })))
         .when(sends || Boolean(control), (el) => el.child(row)));
   }
 }
@@ -874,7 +875,7 @@ export class Approvals {
 
   draw(look) {
     const { t, mono } = look;
-    const problem = this.problem ? [div().id("campfire-approval-problem").text_size(12).text_color(t.muted).child(this.problem)] : [];
+    const problem = this.problem ? [statusLine(look, { id: "campfire-approval-problem", text: this.problem })] : [];
     const approval = this.current();
     if (!approval) return problem;
     const count = this.open().length;

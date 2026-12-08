@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { Scrollbar, h_flex, v_flex } from "gpui-base";
 import { APPROVAL_CHOICES, NO_CAPABILITIES, VERBS } from "./conversation.js";
-import { STRIPE, blockedText, cardGround, pickedLine } from "./look.js";
+import { STRIPE, blockedText, cardGround, pickedLine, statusLine } from "./look.js";
 
 export const APPROVAL_TEXT = {
   label: "Anfrage",
@@ -120,7 +120,7 @@ export class Approvals {
 
   draw(look) {
     const { t, mono } = look;
-    const problem = this.problem ? [div().id("campfire-approval-problem").text_size(12).text_color(t.muted).child(this.problem)] : [];
+    const problem = this.problem ? [statusLine(look, { id: "campfire-approval-problem", text: this.problem })] : [];
     const approval = this.current();
     if (!approval) return problem;
     const count = this.open().length;

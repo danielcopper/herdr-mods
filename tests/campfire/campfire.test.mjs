@@ -3009,3 +3009,34 @@ test("a filled bubble, an approval, a queued message and the text field draw in 
     }
   }
 });
+
+test("the field's and an approval's problems draw as the line too: a blocked dot for what failed or needs the person, a ring for the Ctrl+X hint; the reason of a message not sent wraps, so it stays readable and its actions in reach", async () => {
+  const markOf = (el) => find(el, isDot).with;
+  const loaded = await loadedChat();
+  loaded.host.field.type(SENT_MESSAGE.text, loaded.cx);
+  act(loaded.view, loaded.cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(markOf(byId(loaded.view.render(), "campfire-field-problem")).bg, [DARK.blocked], "campfire-field-problem");
+  const unbound = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - 1 } }, SENT_MESSAGES.served.stopped);
+  assert.deepEqual(markOf(byId(unbound.view.render(), "campfire-field-keys")).bg, [DARK.blocked], "campfire-field-keys");
+  const live = await liveChat();
+  live.host.field.type(WAITING_MESSAGE.text, live.cx);
+  act(live.view, live.cx, chat.FIELD_ACTIONS.queueNext);
+  await settle();
+  assert.deepEqual([markOf(armedLine(live.view)).border, markOf(armedLine(live.view)).bg], [[1.5], undefined], "campfire-field-armed");
+  const asked = await liveChat({}, openWith([COMMAND.served]));
+  approvalKey(asked.view, asked.cx, "1");
+  await settle();
+  await answerAt(asked.host, "/reply", { status: 409, body: JSON.stringify({ error: "die Anfrage ist nicht mehr offen" }) });
+  assert.deepEqual(markOf(byId(asked.view.render(), "campfire-approval-problem")).bg, [DARK.blocked], "campfire-approval-problem");
+  const unsent = await liveChat({}, SENT_MESSAGES.served.stopped);
+  unsent.host.field.type(SENT_MESSAGE.text, unsent.cx);
+  act(unsent.view, unsent.cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(unsent.host);
+  await unsent.host.answer({ status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
+  const [, name] = byId(unsent.view.render(), `campfire-message-${id}`).kids;
+  assert.deepEqual([textOf(name), name.with.flex_shrink, name.with.min_w, name.with.flex_none], ["Nicht gesendet: der Helper-Prozess ist beschäftigt", [1], [0], undefined]);
+  const [, waits] = byId((await liveChat({}, SENT_MESSAGES.served.queued)).view.render(), `campfire-message-${WAITING_MESSAGE.id}`).kids;
+  assert.deepEqual([textOf(waits), waits.with.flex_none], [chat.FIELD_TEXT.queued, []], "a waiting one's short name keeps its width");
+});

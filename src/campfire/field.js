@@ -3,7 +3,7 @@ import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { Stopper } from "./stopper.js";
-import { LINE_SIZE, dot, drawLine } from "./look.js";
+import { LINE_SIZE, dot, drawLine, statusLine } from "./look.js";
 import { COMPACT_HEIGHT, button } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
@@ -347,6 +347,7 @@ export class Field {
       id,
       mark: dot(t, queued ? "idle" : "failed"),
       name: queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? ""),
+      wraps: !queued,
       detail: m.text.split("\n")[0],
       uiDetail: true,
       lit: true,
@@ -359,10 +360,10 @@ export class Field {
     const { t } = look;
     const above = this.shownAbove();
     const problems = [
-      ["campfire-field-problem", this.problem],
-      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped)],
-      ["campfire-field-keys", this.keysProblem],
-      ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
+      ["campfire-field-problem", this.problem, "failed"],
+      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped), "failed"],
+      ["campfire-field-keys", this.keysProblem, "failed"],
+      ["campfire-field-armed", this.armed && FIELD_TEXT.armed, "idle"],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
@@ -388,7 +389,7 @@ export class Field {
       .child(v_flex().w_full().max_w(column).gap(10)
         .children(approvalRows)
         .children(above.map((m) => this.message(m, look)))
-        .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
+        .children(problems.map(([id, text, state]) => statusLine(look, { id, text, state })))
         .when(sends || Boolean(control), (el) => el.child(row)));
   }
 }
