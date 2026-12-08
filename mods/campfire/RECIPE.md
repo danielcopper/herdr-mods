@@ -20,52 +20,60 @@ campfire is in beta: what it shows and how it behaves may still change between r
   the chat, or the terminal as the settings file says, with the keyboard in the one shown; a swap shows the other one
   and gives it the keyboard, and a pair shows after a restart of herdr what it showed before. The panes beside the pair
   keep their sizes.
-- A column up to 760 px wide in the middle of the pane: your messages as bubbles at the right, on the theme's raised
-  color, a slash command you ran as `/<command> <arguments>`, a shell command you ran with `!` as `! <command>`; each
-  answer's text, what a built-in command such as `/context` wrote, and what a shell command wrote as a code block,
-  across the column, selectable.
-- A thinking as a dim line, "Denkt …" with its text below while it lasts, then "▸ Gedacht · 9 s": folded to that line by
-  default or open ("▾") as the settings file says, or never shown with "hidden"; a click opens a folded one and folds an
-  open one. Claude Code sends a thinking's text only where its settings set `showThinkingSummaries` to `true`; a
-  thinking without text shows "Denkt …" alone while it lasts, then "Gedacht · 9 s" with no arrow, which a click does not
-  open.
+- A column up to 680 px wide in the middle of the pane: your messages as bubbles at the left (or the right, as the
+  settings file says), on the theme's raised color with a stripe in their tone at the outer edge, or tinted whole in it;
+  a slash command you ran as `/<command> <arguments>` and a shell command you ran with `!` as `! <command>`, in herdr's
+  terminal font; each answer's text, what a built-in command such as `/context` wrote, and what a shell command wrote as
+  a code block, across the column at 14.5 px, selectable. A message of yours that follows anything but another of yours
+  starts the next exchange, 36 px below it.
+- What is said (your messages and the answers) stands in the UI typeface; what is done (a thinking, the working line, a
+  queued message) in herdr's terminal font, smaller and dimmer. Colour means state, in herdr's colors: working for what
+  runs, blocked for a request, the accent for the selected answer; a finished thinking is grey. Only the text field and
+  a request have a border; only the dot of a running thinking and of "Stop" pulse, beside the fire.
+- A thinking as a line: a pulsing dot and "Denkt …" with its text below while it lasts, then "▸ Gedacht" with its
+  duration at the right ("9 s"): folded to that line by default or open ("▾") as the settings file says, or never shown
+  with "hidden"; a click opens a folded one and folds an open one. Claude Code sends a thinking's text only where its
+  settings set `showThinkingSummaries` to `true`; a thinking without text shows "Denkt …" alone while it lasts, then
+  "Gedacht" with a grey dot in place of the arrow, which a click does not open.
 - While the session is busy, the working line below the newest row: campfire's fire (`fire.gif`, drawn by
   `scripts/campfire-fire.mjs`) and "Arbeitet", in the theme's working color.
 - An answer's text grows as it is written and ends as the row the saved conversation holds, at the same height. The list
   stays at its end while it grows; scrolled up, it stays where it is until scrolled back to its end.
-- Without campfire-claude's reports (an older campfire-claude, or none reached the helper process), a strip at the
-  bottom says that live updates are missing; the chat then shows the saved conversation as it changes.
-- Below the conversation the text field, "Nachricht an Claude Code" while it is empty, with "Senden" beside it, or
-  "Stop" while an answer runs, also while the session waits on you (a permission prompt, a question), and while herdr
-  reports the terminal working or waiting on you with no answer running (a question from a Code Mode script that
-  outlived its turn). It grows with its text up to 8 lines, then scrolls. A message sent shows as your bubble at once.
-  One queued stands above the field as "Wartet" with its first line until the session takes it, then as your bubble; one
-  that could not be sent stands there as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins
-  Feld" (its text back into the field, before what the field holds) and "Verwerfen". Without campfire-claude's reports
-  the field sends nothing and says so above it. The chat offers only what the helper process names in its capabilities:
-  a helper that names none gets no field and no "Stop".
-- While an approval (a permission request of the session) is open, it stands above the text field with the tool, all the
-  call would do and its answers numbered, the oldest of several, and it has the keyboard; the field is locked meanwhile:
-  it offers no "Senden", and a held message no "Jetzt senden".
+- Without campfire-claude's reports (an older campfire-claude, or none reached the helper process), a line at the bottom
+  says that live updates are missing; the chat then shows the saved conversation as it changes.
+- Below the conversation the text field, framed, its frame stronger while it has the keyboard, "Nachricht an Claude
+  Code" while it is empty, with "Senden" in its foot, or "Stop" with a pulsing dot while an answer runs, also while the
+  session waits on you (a permission prompt, a question), and while herdr reports the terminal working or waiting on you
+  with no answer running (a question from a Code Mode script that outlived its turn). It grows with its text up to 8
+  lines, then scrolls. A message sent shows as your bubble at once. One queued stands above the field as a line,
+  "Wartet" with its first line, until the session takes it, then as your bubble; one that could not be sent stands there
+  as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins Feld" (its text back into the field,
+  before what the field holds) and "Verwerfen". Without campfire-claude's reports the field sends nothing and says so
+  above it. The chat offers only what the helper process names in its capabilities: a helper that names none gets no
+  field and no "Stop".
+- While an approval (a permission request of the session) is open, it stands above the text field as a card with a
+  stripe in the blocked color, "Anfrage", the tool, all the call would do (its command on the theme's canvas) and its
+  answers numbered, the oldest of several, and it has the keyboard; the field is locked meanwhile: it offers no
+  "Senden", and a held message no "Jetzt senden".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
-- Without a conversation a line in the middle says why: no terminal, no helper process of campfire-claude for the
-  terminal, loading, not reachable (with the helper's or fetch's reason, or after 15 s without an answer), or no
-  messages yet. Rows of the conversation it could not read it counts, in a line below the list, or in its place where it
-  could read none. A problem with the settings file it names in a line below the list, and the setting at fault then
-  takes its default. Where herdr's layout document cannot be read or written, a line below the list says so, and chat
-  and terminal stay side by side until a later try makes them a pair; a line says so too where herdr has kept a change
-  of its own unsaved through three rounds of reads, where chat and terminal do not lie side by side in one row, or where
-  the terminal's labels `campfire.chat` and `campfire.paired` cannot be written. Where the helper process stops
-  answering once the conversation shows, a line below the list says why, the rows of the turn under way and the working
-  line go, and the chat asks again every second.
+- Without a conversation a line in the middle says why, a ring before it, or a dot in the blocked color for a failure:
+  no terminal, no helper process of campfire-claude for the terminal, loading, not reachable (with the helper's or
+  fetch's reason, or after 15 s without an answer), or no messages yet. Rows of the conversation it could not read it
+  counts, in a line below the list, or in its place where it could read none. A problem with the settings file it names
+  in a line below the list, and the setting at fault then takes its default. Where herdr's layout document cannot be
+  read or written, a line below the list says so, and chat and terminal stay side by side until a later try makes them a
+  pair; a line says so too where herdr has kept a change of its own unsaved through three rounds of reads, where chat
+  and terminal do not lie side by side in one row, or where the terminal's labels `campfire.chat` and `campfire.paired`
+  cannot be written. Where the helper process stops answering once the conversation shows, a line below the list says
+  why, the rows of the turn under way and the working line go, and the chat asks again every second.
 
 ## Settings
 
 `~/.config/herdr-app/campfire/settings.json`, read every second; without it the defaults hold:
 
 ```json
-{ "thinking": "folds", "start": "chat" }
+{ "thinking": "folds", "start": "chat", "bubbleSide": "left", "bubbleLook": "stripe", "bubbleTone": "blue" }
 ```
 
 `thinking`: `"shown"` (stays open), `"folds"` (folds to one line with its duration once it ends) or `"hidden"` (never
@@ -74,6 +82,14 @@ Its text needs Claude Code's setting `showThinkingSummaries`.
 
 `start`: `"chat"` or `"terminal"`, which of the two a new session's pair shows first. A pair made already keeps what it
 shows; a chat the swap opens shows the chat.
+
+`bubbleSide`: `"left"` or `"right"`, where your messages stand in the column.
+
+`bubbleLook`: `"stripe"` (on the theme's raised color with a stripe in their tone at the outer edge) or `"fill"` (tinted
+whole in their tone).
+
+`bubbleTone`: `"blue"`, `"violet"`, `"teal"`, `"green"` or `"yellow"`, copper's color of that name on a copper theme and
+the theme's own on another. Orange and red are left out: they mean running and needing you.
 
 ## How it behaves
 
@@ -242,7 +258,8 @@ shows; a chat the swap opens shows the chat.
   (whether its terminal works, for "Stop"), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
   (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and `hc` (below,
   and `hc keys <terminal> esc` for "Stop"), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`,
-  `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
+  `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`). `settings` names herdr's
+  terminal font too, which the chat draws what is done in (`lib/fonts.js`, as lasso).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
   `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
@@ -315,6 +332,9 @@ shows; a chat the swap opens shows the chat.
   name.
 - A hook's time budget stands still only while a call to `$` is under way, so campfire-claude waits for the chat's
   answer in a long poll to the helper process (`POST /ask`), not on a timer.
+- An answer's text sets its line height (23 px) on the element around herdr's Markdown view; whether that view takes it
+  is not yet seen on a device, and where it does not, the text keeps herdr's own line height. The pulsing dots are
+  `loop` on their opacity, also not yet seen on a device.
 
 ## Done when
 
@@ -340,4 +360,8 @@ shows; a chat the swap opens shows the chat.
 - A background sub-agent's request shows in the chat and its answer runs the command; with the terminal shown instead,
   the terminal's dialog appears.
 - A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
+- The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
+  each of its settings, an answer's text with its line height, a thinking and the working line in the terminal font, the
+  dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, and a request as
+  a card.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

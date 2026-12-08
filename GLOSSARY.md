@@ -80,8 +80,8 @@ _Avoid_: spinner, loader
 The field below the conversation that sends a message to the session through the helper process and campfire-claude,
 which submits it as the person's own words: Enter to the steer lane, Ctrl+X, then Enter, or Alt+Enter to the queue lane,
 and Ctrl+Enter sends now (the running answer stops, then the queued messages and the field's text go as one); "Senden"
-beside it, or "Stop", which ends the running answer, also while it waits on the person, and stands there too while herdr
-reports the terminal working or waiting with no answer running. While an approval is open the field is locked as a
+in its foot, or "Stop", which ends the running answer, also while it waits on the person, and stands there too while
+herdr reports the terminal working or waiting with no answer running. While an approval is open the field is locked as a
 whole: its text goes nowhere, it offers no "Senden" and a held message no "Jetzt senden", and the approval has the
 keyboard.\
 _Avoid_: input, prompt box
