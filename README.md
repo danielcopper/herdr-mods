@@ -788,8 +788,9 @@ campfire is in beta: what it shows and how it behaves may still change between r
 2. Copy the `campfire/` folder of a release's archive, or a checkout's `mods/campfire/`, to
    `~/.config/herdr-app/mods/campfire/`.
 3. Start `claude` in a herdr terminal: its chat opens in the terminal's place.
-4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows and whether a new session shows the
-   chat or the terminal first ([RECIPE.md](mods/campfire/RECIPE.md), "Settings"); a thinking has text only where Claude
+4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows, whether a new session shows the
+   chat or the terminal first, and at which side your messages stand, whether a stripe marks them or their tone fills
+   them, and in which tone ([RECIPE.md](mods/campfire/RECIPE.md), "Settings"); a thinking has text only where Claude
    Code's settings set `showThinkingSummaries` to `true`.
 
 What it reaches: the chat asks `127.0.0.1` with `fetch` and sends it your messages, stops and answers to permission

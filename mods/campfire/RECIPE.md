@@ -26,10 +26,10 @@ campfire is in beta: what it shows and how it behaves may still change between r
   terminal font; each answer's text, what a built-in command such as `/context` wrote, and what a shell command wrote as
   a code block, across the column at 14.5 px, selectable. A message of yours that follows anything but another of yours
   starts the next exchange, 36 px below it.
-- What is said (your messages and the answers) stands in the UI typeface; what is done (a thinking, the working line, a
-  queued message) in herdr's terminal font, smaller and dimmer. Colour means state, in herdr's colors: working for what
-  runs, blocked for a request, the accent for the selected answer; a finished thinking is grey. Only the text field and
-  a request have a border; only the dot of a running thinking and of "Stop" pulse, beside the fire.
+- What is said (your messages and the answers) stands in the UI typeface; what is done (a thinking's line, the working
+  line, a queued message's "Wartet") in herdr's terminal font, smaller. Colour means state, in herdr's colors: working
+  for what runs, blocked for a request, the accent for the selected answer; a finished thinking is grey. Only the text
+  field and a request have a border; only the dot of a running thinking and of "Stop" pulse, beside the fire.
 - A thinking as a line: a pulsing dot and "Denkt …" with its text below while it lasts, then "▸ Gedacht" with its
   duration at the right ("9 s"): folded to that line by default or open ("▾") as the settings file says, or never shown
   with "hidden"; a click opens a folded one and folds an open one. Claude Code sends a thinking's text only where its
@@ -361,7 +361,7 @@ the theme's own on another. Orange and red are left out: they mean running and n
   the terminal's dialog appears.
 - A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
 - The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
-  each of its settings, an answer's text with its line height, a thinking and the working line in the terminal font, the
-  dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, and a request as
-  a card.
+  each of its settings, an answer's text with its line height, a thinking's line and the working line in the terminal
+  font, the dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, and a
+  request as a card.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.
