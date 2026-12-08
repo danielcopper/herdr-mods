@@ -307,8 +307,8 @@ shows; a chat the swap opens shows the chat.
 - A sub-agent's request held for the chat shows no dialog in the terminal, and the session stays busy: where the chat
   leaves the screen, the terminal asks about 4.5 seconds later at most (the chat's 1.5 seconds on screen, then the
   helper's 3).
-- herdr runs a key binding before a mod's key handler: a Ctrl+N or Ctrl+P bound in herdr's `keys.json` would never reach
-  an approval. herdr binds neither by default.
+- herdr runs a key binding before a mod's key handler: a Ctrl+N or Ctrl+P bound in the global section of `keys.json`,
+  campfire's own (`mod:campfire`) or the shown layout's never reaches an approval. herdr binds neither by default.
 - herdr's `overflow_y_scrollbar` puts its area in a frame that takes the area's `max_h`, while the area inside grows
   with its content and never scrolls; the approval's input is a plain `overflow_y_scroll` area with a `Scrollbar` of its
   name.
