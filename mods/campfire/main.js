@@ -428,7 +428,7 @@ export class Field {
     this.gone = new Set();
     this.returning = new Set();
     this.reclaimed = new Set();
-    this.problem = "";
+    this.setProblem("");
     this.keysProblem = "";
     this.armed = false;
     this.hasKeyboard = false;
@@ -437,7 +437,7 @@ export class Field {
       enter: (cx) => this.pressed(FIELD_ACTIONS.send, cx),
       enterNow: (cx) => this.pressed(FIELD_ACTIONS.sendNow, cx),
       rebound: (cx) => {
-        this.problem = FIELD_TEXT.rebound;
+        this.setProblem(FIELD_TEXT.rebound);
         cx.notify();
       },
       changed: (cx) => this.edited(cx),
@@ -541,13 +541,17 @@ export class Field {
     const text = this.input.value();
     if (text.trim() === "" && !more) return null;
     if (!this.chat.canSend()) {
-      this.problem = FIELD_TEXT.failed(FIELD_TEXT.notConnected);
+      this.setProblem(FIELD_TEXT.failed(FIELD_TEXT.notConnected));
       cx.notify();
       return null;
     }
     this.recalled = null;
     this.setText("");
     return text;
+  }
+
+  setProblem(text, state = "failed") {
+    this.problem = { text, state };
   }
 
   offers(verb) {
@@ -590,13 +594,13 @@ export class Field {
       if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
       const together = joined([...texts, text]);
       if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
-      if (problem) this.problem = problem;
+      if (problem) this.setProblem(problem);
       if (!together) this.chat.told(cx);
     });
   }
 
   post({ id, text }, lane, cx) {
-    this.problem = "";
+    this.setProblem("");
     const sending = { id, text, state: "sending", acked: false };
     this.outbox = [...this.outbox.filter((m) => m.id !== id), sending];
     this.chat.sent(cx);
@@ -605,7 +609,7 @@ export class Field {
       if (told.ok) sending.acked = true;
       else if (this.served.some((m) => m.id === id)) {
         this.outbox = this.outbox.filter((m) => m !== sending);
-        this.problem = FIELD_TEXT.notSentNow(told.reason);
+        this.setProblem(FIELD_TEXT.notSentNow(told.reason));
       } else Object.assign(sending, { state: "failed", reason: told.reason });
       this.chat.told(cx);
     });
@@ -620,13 +624,13 @@ export class Field {
     }
     cx.spawn(async (cx) => {
       const told = await this.chat.tell(verb, { id: m.id });
-      if (!told.ok) this.problem = FIELD_TEXT.notTakenOut(told.reason);
-      else if (told.went) this.problem = FIELD_TEXT.went;
+      if (!told.ok) this.setProblem(FIELD_TEXT.notTakenOut(told.reason));
+      else if (told.went) this.setProblem(FIELD_TEXT.went, "idle");
       else {
         this.gone.add(m.id);
         this.outbox = this.outbox.filter((o) => o.id !== m.id);
         if (back) this.putBack([m.text]);
-        this.problem = "";
+        this.setProblem("");
       }
       this.chat.told(cx);
     });
@@ -635,7 +639,7 @@ export class Field {
   stop(cx) {
     cx.spawn(async (cx) => {
       const told = await this.stopper.stop(cx);
-      this.problem = told.ok ? "" : FIELD_TEXT.notStopped(told.reason);
+      this.setProblem(told.ok ? "" : FIELD_TEXT.notStopped(told.reason));
       this.chat.told(cx);
     });
   }
@@ -716,7 +720,7 @@ export class Field {
     const { t } = look;
     const above = this.shownAbove();
     const problems = [
-      ["campfire-field-problem", this.problem, this.problem === FIELD_TEXT.went ? "idle" : "failed"],
+      ["campfire-field-problem", this.problem.text, this.problem.state],
       ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped), "failed"],
       ["campfire-field-keys", this.keysProblem, "failed"],
       ["campfire-field-armed", this.armed && FIELD_TEXT.armed, "idle"],
