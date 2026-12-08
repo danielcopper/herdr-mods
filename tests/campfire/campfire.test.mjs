@@ -2925,7 +2925,7 @@ test("colour means state: a running thinking's dot is in working, the working li
   assert.deepEqual(byId(plain, "campfire-approval-once").with.border_color, [`${CAT.accent.slice(0, 7)}80`]);
 });
 
-test("a copper theme that lacks one of the copper colors the chat takes draws in the theme's own colors throughout", async () => {
+test("a copper theme that lacks any copper color copperColors asks for, even one the chat never draws, draws in the theme's own colors", async () => {
   const partial = { ...DARK };
   delete partial["copper-violet-text"];
   const live = await liveChat();
