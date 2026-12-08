@@ -491,8 +491,9 @@ const HEADLINES: Record<string, string> = {
 function fieldsOf(name: string, value: unknown): Field[] {
   if (typeof value === 'string') return [{ name, text: value }]
   if (value !== null && typeof value === 'object' && Object.keys(value).length) return Object.entries(value).flatMap(([k, v]) => fieldsOf(`${name}.${k}`, v))
-  const unserialised = value === undefined || typeof value === 'function' || typeof value === 'symbol'
-  return [{ name, text: unserialised ? String(value) : JSON.stringify(value) }]
+  if (value === undefined) return [{ name, text: 'undefined' }]
+  if (typeof value === 'function' || typeof value === 'symbol') return [{ name, text: value.toString() }]
+  return [{ name, text: JSON.stringify(value) }]
 }
 
 function shownOf(tool: string, input: unknown): Shown {
@@ -527,8 +528,10 @@ const MODES: Record<string, string> = {
   bypassPermissions: 'alle Freigaben überspringen',
 }
 const RULES: Record<string, string> = { allow: 'nicht mehr fragen bei', deny: 'immer ablehnen', ask: 'immer fragen bei' }
-const ruleText = (r: { toolName: string; ruleContent?: string }): string =>
-  r.ruleContent === undefined ? r.toolName : r.toolName === 'Bash' ? r.ruleContent : `${r.toolName}(${r.ruleContent})`
+function ruleText(r: { toolName: string; ruleContent?: string }): string {
+  if (r.ruleContent === undefined) return r.toolName
+  return r.toolName === 'Bash' ? r.ruleContent : `${r.toolName}(${r.ruleContent})`
+}
 
 function whatOf(update: Update): string {
   const rules = 'rules' in update ? update.rules.map(ruleText).join(', ') : ''
