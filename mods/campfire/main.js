@@ -628,7 +628,7 @@ export const APPROVAL_TEXT = {
 export const APPROVAL_ARM_MS = 500;
 export const APPROVAL_INPUT_HEIGHT = 240;
 const MOVES = { up: -1, down: 1, k: -1, j: 1 };
-const CONTROL_MOVES = { p: -1, n: 1 };
+const CONTROL_MOVES = { p: -1, n: 1, k: -1, j: 1 };
 
 export class Approvals {
   constructor(chat, cx) {

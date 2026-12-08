@@ -2621,11 +2621,11 @@ test("a key in the first half second a request shows, as one meant for the text 
   assert.deepEqual(replies(host), [COMMAND.replies.once, FOLDER.replies.reject]);
 });
 
-test("j and k, and Ctrl+N and Ctrl+P, move the selection as the arrow keys do; Ctrl with any other key, and the four with any other modifier, go on to herdr", async () => {
+test("j and k, and Ctrl+N, Ctrl+P, Ctrl+J and Ctrl+K, move the selection as the arrow keys do; Ctrl with any other key, and these with any other modifier, go on to herdr", async () => {
   const control = { control: true };
-  for (const [how, choice] of [["j j enter", "reject"], ["j k enter", "once"], ["^n ^n enter", "reject"], ["^n ^p enter", "once"], ["down ^n k enter", "always"], ["k ^p enter", "once"]]) {
+  for (const [how, choice] of [["j j enter", "reject"], ["j k enter", "once"], ["^n ^n enter", "reject"], ["^n ^p enter", "once"], ["down ^n k enter", "always"], ["k ^p enter", "once"], ["^j ^j enter", "reject"], ["^j ^k enter", "once"], ["^j ^n ^k enter", "always"]]) {
     const { view, cx, host } = await liveChat({}, openWith([COMMAND.served]));
-    for (const [key, modifiers] of [["j", { shift: true }], ["k", { alt: true }], ["j", { platform: true }], ["n", { control: true, shift: true }], ["p", { control: true, alt: true }], ["j", control], ["k", control], ["1", control], ["enter", control], ["escape", control], ["down", control]]) {
+    for (const [key, modifiers] of [["j", { shift: true }], ["k", { alt: true }], ["j", { platform: true }], ["n", { control: true, shift: true }], ["p", { control: true, alt: true }], ["j", { control: true, shift: true }], ["k", { control: true, platform: true }], ["1", control], ["enter", control], ["escape", control], ["down", control]]) {
       assert.ok(!approvalKey(view, cx, key, { modifiers }), `${Object.keys(modifiers).join("+")}+${key} goes on to herdr`);
     }
     for (const key of ["n", "p"]) assert.ok(!approvalKey(view, cx, key), `${key} alone goes on to herdr`);
@@ -2637,9 +2637,9 @@ test("j and k, and Ctrl+N and Ctrl+P, move the selection as the arrow keys do; C
   }
 });
 
-test("j, k, Ctrl+N and Ctrl+P in the first half second a request shows, or held down, stop there and move nothing", async () => {
+test("j, k, Ctrl+N, Ctrl+P, Ctrl+J and Ctrl+K in the first half second a request shows, or held down, stop there and move nothing", async () => {
   const { view, cx, host } = await liveChat({}, openWith([COMMAND.served]));
-  const keys = [["k", {}], ["p", { control: true }], ["j", {}], ["n", { control: true }]];
+  const keys = [["k", {}], ["p", { control: true }], ["j", {}], ["n", { control: true }], ["k", { control: true }], ["j", { control: true }]];
   for (const [key, modifiers] of keys) assert.ok(approvalKey(view, cx, key, { atOnce: true, modifiers }), `${key} just after it came`);
   for (const [key, modifiers] of keys) assert.ok(approvalKey(view, cx, key, { held: true, modifiers }), `${key} held`);
   approvalKey(view, cx, "enter");
