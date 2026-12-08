@@ -716,7 +716,7 @@ export class Field {
     const { t } = look;
     const above = this.shownAbove();
     const problems = [
-      ["campfire-field-problem", this.problem, "failed"],
+      ["campfire-field-problem", this.problem, this.problem === FIELD_TEXT.went ? "idle" : "failed"],
       ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped), "failed"],
       ["campfire-field-keys", this.keysProblem, "failed"],
       ["campfire-field-armed", this.armed && FIELD_TEXT.armed, "idle"],

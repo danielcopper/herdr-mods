@@ -3088,6 +3088,18 @@ test("the field's and an approval's problems draw as the line too: a blocked dot
   assert.deepEqual([textOf(waits), waits.with.flex_none], [chat.FIELD_TEXT.queued, []], "a waiting one's short name keeps its width");
 });
 
+test('"Schon an Claude Code gesendet." only tells what happened and asks nothing: its line takes the ring, not the blocked dot', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  click(view, cx, `campfire-message-${WAITING_MESSAGE.id}-take-back`);
+  await settle();
+  await answerAt(host, "/take-back", ok(JSON.stringify({ went: true })));
+  const line = byId(view.render(), "campfire-field-problem");
+  const mark = find(line, isDot).with;
+  assert.deepEqual([textOf(line), mark.border, mark.bg], [chat.FIELD_TEXT.went, [1.5], undefined]);
+});
+
 test("an approval's other fields stand on canvas like its command, in the terminal font, each under its name on the card", async () => {
   const { view, host } = await liveChat({}, openWith([REPLACE.served]));
   host.settings = () => ({ zoom: 1, font_family: MONO });
