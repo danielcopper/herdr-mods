@@ -8,6 +8,9 @@
 /mods/*/gpui-kit.d.ts
 /mods/*/jsconfig.json
 
+# Claude Code writes this into a Claude Code mod's folder when it loads it with --plugin-dir
+/plugins/*/tsconfig.json
+
 # Environment
 .env
 .env.*

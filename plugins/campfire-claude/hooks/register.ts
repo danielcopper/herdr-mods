@@ -1,4 +1,4 @@
-import type { EngineInterface, ProcessSpawnResult, PromptSubmitArgs, Register, Timer, TurnStepChunk } from 'claude-code'
+import type { EngineInterface, PermissionRequestDecision, ProcessSpawnResult, PromptSubmitArgs, Register, Timer, TurnStepChunk } from 'claude-code'
 
 const helpers = new Set<() => void>()
 let servedTerminal: string | null = null
@@ -8,11 +8,12 @@ let servedTranscript: string | null = null
 // order, one report at a time, each numbered: what comes while one is under
 // way goes in the next, a block's consecutive pieces joined. After a report
 // that failed, the next starts with the session's state anew, the messages
-// the mod holds, and what the failed one said of the chat's messages.
+// and approvals the mod holds, and what the failed one said of the chat's
+// messages and approvals.
 type ChatMessage = { id: string; text: string }
 type Lane = 'steer' | 'queue'
-type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[]; returned?: ChatMessage[] }
-const MESSAGE_EVENTS = new Set(['queued', 'sent', 'unsent', 'taken-out', 'went'])
+type Report = { type: string; turn?: string; step?: number; index?: number; text?: string; at?: number; state?: string; id?: string; reason?: string; queued?: ChatMessage[]; returned?: ChatMessage[]; held?: string[] }
+const KEPT_EVENTS = new Set(['queued', 'sent', 'unsent', 'taken-out', 'went', 'answered'])
 type Helper = { url: string; token: string }
 const SERVING = /^campfire-helper: serving (http:\/\/127\.0\.0\.1:\d{1,5})#([0-9a-f]{32})$/
 const COMMAND = /^campfire-helper: (send|stop|take-back|discard) (\{.*\})$/
@@ -45,6 +46,25 @@ let status = 'idle'
 let states = 0
 let mainTurn: string | null = null
 
+type Choice = 'once' | 'always' | 'reject'
+type Field = { name: string; text: string }
+type Shown = { command: string; description?: string; fields?: Field[] }
+type Approval = Shown & { id: string; tool: string; rule?: string; agent?: string; onScreenOnly?: true }
+type Held = { key: string; main: boolean; release: () => void }
+export type Asked = { choice?: string; wait?: boolean }
+type Updates = NonNullable<Extract<PermissionRequestDecision, { behavior: 'allow' }>['updatedPermissions']>
+type Update = Updates[number]
+const CHOICES = new Set<string>(['once', 'always', 'reject'])
+// Questions and plan approvals raise this request too; the chat does not answer them.
+const PASSED_ON = new Set(['AskUserQuestion', 'ExitPlanMode'])
+const ASK_TIMEOUT_MS = 600_000
+const held = new Map<string, Held>()
+let approvalsAsked = 0
+// The terminal shows one dialog at a time: the held request it shows, and the one it drew last.
+let shownAsk: string | null = null
+let lastAsk: string | null = null
+let waiting = false
+
 const sameBlock = (a: Report | undefined, b: Report): boolean =>
   a?.type === b.type && a.turn === b.turn && a.step === b.step && a.index === b.index
 
@@ -76,7 +96,8 @@ const helloOf = (state: string): Report => ({
 })
 
 async function deliver($: EngineInterface, to: Helper): Promise<void> {
-  const hello: Report[] = resync ? [helloOf(await stateOf($)), ...unreported] : []
+  // No request is held anew while reports fail, so the ids the hello names are all the helper process may keep.
+  const hello: Report[] = resync ? [{ ...helloOf(await stateOf($)), held: [...held.keys()] }, ...unreported] : []
   if (to !== reportTo) return
   const events = [...hello, ...pending]
   pending = []
@@ -90,7 +111,7 @@ async function deliver($: EngineInterface, to: Helper): Promise<void> {
     failure = messageOf(e)
   }
   if (to !== reportTo) return
-  if (failure !== null) unreported = events.filter((e) => MESSAGE_EVENTS.has(e.type))
+  if (failure !== null) unreported = events.filter((e) => KEPT_EVENTS.has(e.type))
   else heard(events)
   reported($, failure)
 }
@@ -443,6 +464,164 @@ async function runHelper($: EngineInterface, terminal: string, transcript: strin
   if (!stopped) sayEnded($, output)
 }
 
+function sortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedKeys)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(Object.keys(value).sort((a, b) => (a < b ? -1 : 1)).map((k) => [k, sortedKeys((value as Record<string, unknown>)[k])]))
+}
+// The terminal's dialog names no request: it ties to one by its tool and input alone.
+const askKey = (tool: string, input: unknown): string => `${tool}\n${JSON.stringify(sortedKeys(input)) ?? ''}`
+
+// The field Claude Code's dialog heads with, for the tools that have one.
+const HEADLINES: Record<string, string> = {
+  Bash: 'command',
+  PowerShell: 'command',
+  Read: 'file_path',
+  Write: 'file_path',
+  Edit: 'file_path',
+  MultiEdit: 'file_path',
+  NotebookEdit: 'notebook_path',
+  WebFetch: 'url',
+  WebSearch: 'query',
+  Glob: 'pattern',
+  Grep: 'pattern',
+  LS: 'path',
+}
+
+function fieldsOf(name: string, value: unknown): Field[] {
+  if (typeof value === 'string') return [{ name, text: value }]
+  if (value !== null && typeof value === 'object' && Object.keys(value).length) return Object.entries(value).flatMap(([k, v]) => fieldsOf(`${name}.${k}`, v))
+  if (value === undefined) return [{ name, text: 'undefined' }]
+  if (typeof value === 'function' || typeof value === 'symbol') return [{ name, text: value.toString() }]
+  return [{ name, text: JSON.stringify(value) }]
+}
+
+function shownOf(tool: string, input: unknown): Shown {
+  const headline = HEADLINES[tool]
+  const given = input !== null && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : null
+  if (!headline || typeof given?.[headline] !== 'string') return { command: JSON.stringify(input, null, 2) ?? '' }
+  const { [headline]: command, description, ...rest } = given
+  const others = { ...(typeof description === 'string' ? {} : { description }), ...rest }
+  const fields = Object.entries(others).filter(([, v]) => v !== undefined).flatMap(([k, v]) => fieldsOf(k, v))
+  return { command: command as string, ...(typeof description === 'string' && description ? { description } : {}), ...(fields.length ? { fields } : {}) }
+}
+
+function appliedOf(suggestions: readonly Update[] | undefined): Updates {
+  const all = [...(suggestions ?? [])]
+  const others = all.filter((s) => s.type !== 'setMode')
+  return others.length ? others : all
+}
+
+const WHERE: Record<string, string> = {
+  session: 'für diese Sitzung',
+  cliArg: 'für diese Sitzung',
+  localSettings: 'für dieses Projekt',
+  projectSettings: 'für dieses Projekt, mit allen geteilt',
+  userSettings: 'für alle Projekte',
+}
+const MODES: Record<string, string> = {
+  acceptEdits: 'Dateiänderungen und übliche Dateibefehle automatisch erlauben',
+  auto: 'in den Auto-Modus wechseln',
+  plan: 'in den Plan-Modus wechseln',
+  default: 'in den Standardmodus wechseln',
+  dontAsk: 'nicht mehr fragen und nicht Erlaubtes ablehnen',
+  bypassPermissions: 'alle Freigaben überspringen',
+}
+const RULES: Record<string, string> = { allow: 'nicht mehr fragen bei', deny: 'immer ablehnen', ask: 'immer fragen bei' }
+function ruleText(r: { toolName: string; ruleContent?: string }): string {
+  if (r.ruleContent === undefined) return r.toolName
+  return r.toolName === 'Bash' ? r.ruleContent : `${r.toolName}(${r.ruleContent})`
+}
+
+function whatOf(update: Update): string {
+  const rules = 'rules' in update ? update.rules.map(ruleText).join(', ') : ''
+  const folders = 'directories' in update ? update.directories.join(', ') : ''
+  if (update.type === 'addRules') return `${RULES[update.behavior] ?? update.behavior}: ${rules}`
+  if (update.type === 'replaceRules') return `Regeln ersetzen durch: ${rules}`
+  if (update.type === 'removeRules') return `Regeln entfernen: ${rules}`
+  if (update.type === 'addDirectories') return `Zugriff auf ${folders} immer erlauben`
+  if (update.type === 'removeDirectories') return `Zugriff auf ${folders} entziehen`
+  return MODES[update.mode] ?? `in den Modus ${update.mode} wechseln`
+}
+
+// What the second answer applies, in the words its label shows after "Ja, und ".
+const ruleOf = (applied: Updates): string =>
+  applied.map((update) => `${whatOf(update)} (${WHERE[update.destination] ?? update.destination})`).join(' und ')
+
+async function agentOf($: EngineInterface, id: string, type: string | undefined): Promise<string> {
+  try {
+    const agent = (await $.agent.list()).find((a) => a.id === id)
+    if (agent?.description) return `${agent.description} (${agent.type})`
+  } catch (e) {
+    $.ui.log(`campfire-claude: the session's agents were not read: ${messageOf(e)}`, { to: 'debug' })
+  }
+  return type ?? 'Sub-Agent'
+}
+
+type Request = { tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }
+async function approvalOf($: EngineInterface, id: string, e: Request, applied: Updates): Promise<Approval> {
+  return {
+    id,
+    tool: e.tool_name,
+    ...shownOf(e.tool_name, e.tool_input),
+    ...(applied.length ? { rule: ruleOf(applied) } : {}),
+    ...(e.agent_id === undefined ? {} : { agent: await agentOf($, e.agent_id, e.agent_type), onScreenOnly: true as const }),
+  }
+}
+
+function decisionOf(choice: Choice, applied: Updates, main: boolean): PermissionRequestDecision {
+  if (choice === 'reject') return main ? { behavior: 'deny', interrupt: true } : { behavior: 'deny' }
+  return choice === 'always' && applied.length ? { behavior: 'allow', updatedPermissions: applied } : { behavior: 'allow' }
+}
+
+async function askHelper($: EngineInterface, to: Helper, approval: Approval): Promise<Asked> {
+  try {
+    const answer = await $.http.fetch(`${to.url}/ask`, { method: 'POST', headers: { [TOKEN_HEADER]: to.token }, body: JSON.stringify(approval), timeoutMs: ASK_TIMEOUT_MS })
+    if (answer.ok) return JSON.parse(answer.text) as Asked
+    $.ui.log(`campfire-claude: the helper process did not hold an approval: HTTP ${answer.status}`, { to: 'debug' })
+  } catch (e) {
+    $.ui.log(`campfire-claude: the helper process did not hold an approval: ${messageOf(e)}`, { to: 'debug' })
+  }
+  return {}
+}
+
+// The chat's choice, or null where the request goes to the terminal: no helper process to ask (`ask` gives none), a
+// sub-agent's with no chat on screen, or one answered there.
+export async function hold(approval: Approval, key: string, main: boolean, signal: AbortSignal, ask: () => Promise<Asked> | null): Promise<Choice | null> {
+  let release!: () => void
+  const answered = new Promise<null>((resolve) => (release = () => resolve(null)))
+  held.set(approval.id, { key, main, release })
+  if (main && lastAsk === key && !(shownAsk && held.has(shownAsk))) shownAsk = approval.id
+  signal.addEventListener('abort', release)
+  try {
+    for (;;) {
+      const asking = signal.aborted ? null : ask()
+      if (asking === null) return null
+      const asked = await Promise.race([asking, answered])
+      if (asked === null) return null
+      if (typeof asked.choice === 'string' && CHOICES.has(asked.choice)) return asked.choice as Choice
+      if (asked.wait !== true) return null
+    }
+  } finally {
+    held.delete(approval.id)
+    signal.removeEventListener('abort', release)
+  }
+}
+
+function answeredInTerminal($: EngineInterface, id: string): void {
+  const request = held.get(id)
+  if (!request) return
+  request.release()
+  report($, { type: 'answered', id })
+}
+
+// The dialog the terminal draws moved on from the held request it showed: that one was allowed there.
+function dialogShown($: EngineInterface, key: string): void {
+  lastAsk = key
+  if (shownAsk && held.get(shownAsk)?.key !== key) answeredInTerminal($, shownAsk)
+  shownAsk = [...held].find(([, h]) => h.main && h.key === key)?.[0] ?? null
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -474,8 +653,12 @@ export const register: Register = (on) => {
   })
 
   on('session.state', async ($, e, next) => {
+    const answered = waiting && e.status !== 'waiting'
+    waiting = e.status === 'waiting'
     status = e.status
     states++
+    // The session stops waiting on the terminal's dialog: what it showed of the conversation's requests is answered there.
+    if (answered) for (const [id, request] of held) if (request.main) answeredInTerminal($, id)
     report($, { type: 'state', state: e.status })
     const passed = await next(e)
     drain($)
@@ -498,6 +681,25 @@ export const register: Register = (on) => {
       yield chunk
     }
     return read.returned!
+  })
+
+  // A person's own PermissionRequest hooks decide first, beneath this one.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const beneath = await next(e)
+    if (beneath.decision || PASSED_ON.has(e.tool_name) || !reportTo || failing) return beneath
+    const main = e.agent_id === undefined
+    const applied = appliedOf(e.permission_suggestions)
+    const approval = await approvalOf($, `a${++approvalsAsked}`, e, applied)
+    const choice = await hold(approval, askKey(e.tool_name, e.tool_input), main, next.signal, () => (reportTo ? askHelper($, reportTo, approval) : null))
+    return choice ? { ...beneath, decision: decisionOf(choice, applied, main) } : beneath
+  }).catch(($, e, next) => {
+    $.ui.log(`campfire-claude: a permission request went to the terminal: ${next.error.message ?? next.error.kind}`, { to: 'debug' })
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Ask' }, ($, e, next) => {
+    if (e.component === 'Ask') dialogShown($, askKey(e.props.tool, e.props.input))
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {

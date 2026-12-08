@@ -38,6 +38,22 @@
 // session file once each message is saved, in the shapes Claude Code 2.1.337
 // writes, and `served` what the helper serves the chat after each step,
 // and once the session file holds the message.
+//
+// APPROVALS, the session's requests for permission as campfire-claude holds
+// them for the chat, in the shapes Claude Code 2.1.339 raises: for each,
+// the PermissionRequest hook's input (`request`), what the mod asks the
+// helper process to hold (`asked`, the body of POST /ask), what the helper
+// serves the chat of it (`served`, an entry of live.approvals), and per
+// choice the chat's reply (`replies`, the body of POST /reply) and the
+// decision the mod returns to the session (`decisions`). `command` is a
+// Bash command of the conversation whose suggestion is a rule saved for the
+// project; `folder` one of a sub-agent the session lists (`agent`, as
+// `$.agent.list()` gives it), whose suggestion adds a folder and changes
+// the mode, so the second answer adds the folder alone; `edit` a Write
+// whose suggestion only changes the mode, its content a field below the
+// file; `replace` an Edit, its old and new text in full; `plain` one
+// without a suggestion, which offers no second answer; `other` a tool
+// that is not Claude Code's own, shown as its whole input.
 
 const SESSION_ID = "0b6c1f2e-5a4d-4c3b-9e8f-7a6b5c4d3e2f";
 const base = (uuid: string, parentUuid: string | null) => ({
@@ -113,7 +129,7 @@ const TESTED = "\x1b[32m✔\x1b[39m parseDuration(\"2h\")\n\x1b[32m✔\x1b[39m p
 const WARNED = "(node:4242) Warning: `--experimental-vm-modules` is experimental";
 const TERMINAL = "t7";
 
-const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard"], lanes: ["steer", "queue"] };
+const CAPABILITIES = { verbs: ["send", "stop", "take-back", "discard", "reply"], lanes: ["steer", "queue"] };
 
 export const SAVED_CONVERSATION = {
   terminal: TERMINAL,
@@ -361,4 +377,101 @@ export const SENT_MESSAGES = {
     sent: { version: 3, capabilities: CAPABILITIES, rows: stoppedRows, live: { connected: true, state: "idle", answering: false, rows: [{ id: SENT_ID, kind: "user", text: SENT }] } },
     sentSaved: { version: 4, capabilities: CAPABILITIES, rows: [...stoppedRows, { id: "u4", kind: "user", text: SENT }], live: { connected: true, state: "idle", answering: false, rows: [] } },
   },
+};
+
+const WORK = "/home/sample-user/Repos/tender";
+const AGENT_ID = "a3f2c9e1b7d4";
+const TAG_RULE = { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "git tag *" }], behavior: "allow", destination: "localSettings" } as const;
+const SRC_FOLDER = { type: "addDirectories", directories: [`${WORK}/src`], destination: "session" } as const;
+const ACCEPT_EDITS = { type: "setMode", mode: "acceptEdits", destination: "session" } as const;
+const ALL_CHOICES = ["once", "always", "reject"];
+const replies = (id: string) => Object.fromEntries(ALL_CHOICES.map((choice) => [choice, { id, choice }]));
+
+const tagCommand = {
+  request: { tool_name: "Bash", tool_input: { command: "git tag v1.4.0", description: "Tag the release" }, permission_suggestions: [TAG_RULE] },
+  asked: { id: "a1", tool: "Bash", command: "git tag v1.4.0", description: "Tag the release", rule: "nicht mehr fragen bei: git tag * (für dieses Projekt)" },
+  served: { id: "a1", tool: "Bash", command: "git tag v1.4.0", description: "Tag the release", rule: "nicht mehr fragen bei: git tag * (für dieses Projekt)", choices: ALL_CHOICES },
+  replies: replies("a1"),
+  decisions: {
+    once: { behavior: "allow" },
+    always: { behavior: "allow", updatedPermissions: [TAG_RULE] },
+    reject: { behavior: "deny", interrupt: true },
+  },
+};
+const subAgentFolder = {
+  agent: { id: AGENT_ID, description: "Tests prüfen", type: "general-purpose", status: "running" },
+  request: {
+    tool_name: "Bash",
+    tool_input: { command: `cd '${WORK}/src' && touch s1.txt`, description: "Create a sample file" },
+    permission_suggestions: [SRC_FOLDER, ACCEPT_EDITS],
+    agent_id: AGENT_ID,
+    agent_type: "general-purpose",
+  },
+  asked: {
+    id: "a2", tool: "Bash", command: `cd '${WORK}/src' && touch s1.txt`, description: "Create a sample file",
+    rule: `Zugriff auf ${WORK}/src immer erlauben (für diese Sitzung)`, agent: "Tests prüfen (general-purpose)", onScreenOnly: true,
+  },
+  served: {
+    id: "a2", tool: "Bash", command: `cd '${WORK}/src' && touch s1.txt`, description: "Create a sample file",
+    rule: `Zugriff auf ${WORK}/src immer erlauben (für diese Sitzung)`, agent: "Tests prüfen (general-purpose)", choices: ALL_CHOICES,
+  },
+  replies: replies("a2"),
+  decisions: {
+    once: { behavior: "allow" },
+    always: { behavior: "allow", updatedPermissions: [SRC_FOLDER] },
+    reject: { behavior: "deny" },
+  },
+};
+const fileWrite = {
+  request: { tool_name: "Write", tool_input: { file_path: `${WORK}/notes.md`, content: "Notizen" }, permission_suggestions: [ACCEPT_EDITS] },
+  asked: { id: "a3", tool: "Write", command: `${WORK}/notes.md`, fields: [{ name: "content", text: "Notizen" }], rule: "Dateiänderungen und übliche Dateibefehle automatisch erlauben (für diese Sitzung)" },
+  served: { id: "a3", tool: "Write", command: `${WORK}/notes.md`, fields: [{ name: "content", text: "Notizen" }], rule: "Dateiänderungen und übliche Dateibefehle automatisch erlauben (für diese Sitzung)", choices: ALL_CHOICES },
+  replies: replies("a3"),
+  decisions: {
+    once: { behavior: "allow" },
+    always: { behavior: "allow", updatedPermissions: [ACCEPT_EDITS] },
+    reject: { behavior: "deny", interrupt: true },
+  },
+};
+const unsuggested = {
+  request: { tool_name: "Bash", tool_input: { command: "rm -rf build", description: "Remove the build folder" } },
+  asked: { id: "a4", tool: "Bash", command: "rm -rf build", description: "Remove the build folder" },
+  served: { id: "a4", tool: "Bash", command: "rm -rf build", description: "Remove the build folder", choices: ["once", "reject"] },
+  replies: replies("a4"),
+  decisions: { once: { behavior: "allow" }, reject: { behavior: "deny", interrupt: true } },
+};
+
+const OLD_TEXT = 'export const VERSION = "1.3.0";\nexport const CHANNEL = "stable";';
+const NEW_TEXT = 'export const VERSION = "1.4.0";\nexport const CHANNEL = "beta";';
+const textEdit = {
+  request: { tool_name: "Edit", tool_input: { file_path: `${WORK}/src/version.ts`, old_string: OLD_TEXT, new_string: NEW_TEXT, replace_all: false } },
+  asked: {
+    id: "a5", tool: "Edit", command: `${WORK}/src/version.ts`,
+    fields: [{ name: "old_string", text: OLD_TEXT }, { name: "new_string", text: NEW_TEXT }, { name: "replace_all", text: "false" }],
+  },
+  served: {
+    id: "a5", tool: "Edit", command: `${WORK}/src/version.ts`,
+    fields: [{ name: "old_string", text: OLD_TEXT }, { name: "new_string", text: NEW_TEXT }, { name: "replace_all", text: "false" }], choices: ["once", "reject"],
+  },
+  replies: replies("a5"),
+  decisions: { once: { behavior: "allow" }, reject: { behavior: "deny", interrupt: true } },
+};
+const OTHER_INPUT = { path: WORK, script: "rm -rf dist && npm publish" };
+const otherTool = {
+  request: { tool_name: "mcp__sample__run", tool_input: OTHER_INPUT },
+  asked: { id: "a6", tool: "mcp__sample__run", command: JSON.stringify(OTHER_INPUT, null, 2) },
+  served: { id: "a6", tool: "mcp__sample__run", command: JSON.stringify(OTHER_INPUT, null, 2), choices: ["once", "reject"] },
+  replies: replies("a6"),
+  decisions: { once: { behavior: "allow" }, reject: { behavior: "deny", interrupt: true } },
+};
+
+export const APPROVALS = {
+  command: tagCommand,
+  folder: subAgentFolder,
+  edit: fileWrite,
+  replace: textEdit,
+  plain: unsuggested,
+  other: otherTool,
+  // What the helper serves while the conversation's command and the sub-agent's folder are open.
+  open: { version: 1, capabilities: CAPABILITIES, rows: askedRows, live: { connected: true, state: "waiting", answering: true, rows: [], approvals: [tagCommand.served, subAgentFolder.served] } },
 };
