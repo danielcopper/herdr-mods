@@ -5179,6 +5179,20 @@ async function openStart(b, cx) {
   assert.equal(b.modal?.kind, "start");
 }
 
+test("UI: while the start dialog starts its buttons are dimmed and take no click: Abbrechen does not close it, Starten starts nothing more", async () => {
+  const { b, cx, host } = await openBoard();
+  await openStart(b, cx);
+  const buttons = () => ["start-cancel", "start-go"].map((id) => byId(b.render(), id));
+  assert.deepEqual(buttons().map((el) => el.with.opacity), [[1], [1]]);
+  await press(b, cx, "tab");
+  await press(b, cx, "enter");
+  assert.equal(b.modal.busy, "Sitzung wird geöffnet …");
+  assert.deepEqual(buttons().map((el) => el.with.opacity), [[0.5], [0.5]]);
+  for (const el of buttons()) el.with.on_click[0]({}, cx);
+  await settle();
+  assert.deepEqual([b.modal?.kind, host.open("sh").length], ["start", 1]);
+});
+
 test("UI: Enter in the dialog opens the session in the checkout, as a tab in the shown space; Esc does nothing while it starts", async () => {
   const { b, cx, host } = await openBoard();
   await openStart(b, cx);
