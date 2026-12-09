@@ -1,7 +1,7 @@
 import { div, image } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
 import { shownDescription } from "../../lib/description.js";
-import { LINE_GAP, LINE_SIZE, MARK_WIDTH, STRIPE, bubbleFill, bubbleTone, chevron, dot, drawLine, edgeStripe, workingText } from "./look.js";
+import { LINE_GAP, LINE_SIZE, MARK_WIDTH, STRIPE, bubbleFill, bubbleTone, chevron, dot, drawLine, insetStripe, workingText } from "./look.js";
 
 export const BUBBLE_WIDTH = 560;
 export const BUBBLE_RADIUS = 8;
@@ -50,7 +50,7 @@ const filledBubble = (el, { t, bubbleTone: tone }, right) =>
 
 const stripedBubble = (el, { t, bubbleTone: tone }, right) =>
   el.rounded(BUBBLE_RADIUS).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
-    .children(edgeStripe(bubbleTone(t, tone), BUBBLE_RADIUS, right ? "right" : "left"));
+    .children(insetStripe(bubbleTone(t, tone), BUBBLE_RADIUS, right ? "right" : "left"));
 
 function drawBubble(row, look) {
   const { t } = look;

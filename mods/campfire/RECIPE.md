@@ -269,14 +269,14 @@ the theme's own on another. Orange and red are left out: they mean running and n
   and `fire.gif`.
 - The default export is a `View` drawn with gpui-kit and gpui-base elements: a `v_virtual_list` whose row heights are
   measured off screen, `TextView.markdown` for the answers, `image` for the fire, `window.paint_path` with `PathBuilder`
-  for the arrow that sends and the ends of an approval's stripe, `Textarea` for the text field with its keys bound by
-  `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`, `focused` (the
-  overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `agents` (whether its
-  terminal works, for the square that stops), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
-  (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and `hc` (below,
-  and `hc keys <terminal> esc` to stop an answer), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`,
-  `closeOverlay`, `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`). `settings`
-  names herdr's terminal font too, which the chat draws what is done in (`lib/fonts.js`, as lasso).
+  for the arrow that sends and the ends of a bubble's and an approval's stripe, `Textarea` for the text field with its
+  keys bound by `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`,
+  `focused` (the overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `agents`
+  (whether its terminal works, for the square that stops), `props`, `settings` (the zoom), `theme`, `appHome`, `home`,
+  `readTextFile` (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and
+  `hc` (below, and `hc keys <terminal> esc` to stop an answer), `run` (`pane.focus`, `pane.split`, `pane.close`),
+  `notify`, `closeOverlay`, `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`).
+  `settings` names herdr's terminal font too, which the chat draws what is done in (`lib/fonts.js`, as lasso).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
   `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
@@ -378,10 +378,11 @@ the theme's own on another. Orange and red are left out: they mean running and n
   the terminal's dialog appears.
 - A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
 - The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
-  each of its settings, its stripe following its rounded corners at either side, a thinking open for three seconds after
-  it ends, an answer's text with its line height, a thinking's line and the working line in the terminal font, the dot
-  of a running thinking and the square that stops pulsing, a queued message as a line, the text field's frame, one line
-  high with the arrow beside its text (dimmed while the field is empty, at the bottom right with several lines), a
-  request as a card whose stripe follows its rounded corners, with its command, and each other field under its name, on
-  the theme's canvas, its description as plain text, and "Schon an Claude Code gesendet." with a ring.
+  each of its settings, its stripe running into its rounded corners and thinning there at either side, a thinking open
+  for three seconds after it ends, an answer's text with its line height, a thinking's line and the working line in the
+  terminal font, the dot of a running thinking and the square that stops pulsing, a queued message as a line, the text
+  field's frame, one line high with the arrow beside its text (dimmed while the field is empty, at the bottom right with
+  several lines), a request as a card whose stripe follows its rounded corners, with its command, and each other field
+  under its name, on the theme's canvas, its description as plain text, and "Schon an Claude Code gesendet." with a
+  ring.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

@@ -293,6 +293,20 @@ export function edgeStripe(color, radius, side = "left") {
   ];
 }
 
+// The shape of CSS's `box-shadow: inset` on a rounded box: each end lies between the corner's curve and that curve moved in by the stripe's width.
+export function insetStripe(color, radius, side = "left") {
+  const [r, s] = [radius, STRIPE];
+  const right = side === "right";
+  const x = (n) => (right ? r + s - n : n);
+  const placed = (el) => (right ? el.right(0) : el.left(0)).absolute();
+  const end = (path) => placed(window.paint_path(path.close().build(), color)).w(r + s).h(r);
+  return [
+    placed(div()).w(s).top(r).bottom(r).bg(color),
+    end(PathBuilder.fill().move_to(x(r), 0).arc_to(r, r, 0, false, right, x(0), r).line_to(x(s), r).arc_to(r, r, 0, false, !right, x(r + s), 0)).top(0),
+    end(PathBuilder.fill().move_to(x(0), 0).arc_to(r, r, 0, false, right, x(r), r).line_to(x(r + s), r).arc_to(r, r, 0, false, !right, x(s), 0)).bottom(0),
+  ];
+}
+
 export const chevron = (t, open) => div().text_size(10).text_color(t.dim).child(open ? "▾" : "▸");
 
 // A status text's name wraps (`wraps`): it says why, and a cut would lose it.
@@ -1810,7 +1824,7 @@ const filledBubble = (el, { t, bubbleTone: tone }, right) =>
 
 const stripedBubble = (el, { t, bubbleTone: tone }, right) =>
   el.rounded(BUBBLE_RADIUS).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
-    .children(edgeStripe(bubbleTone(t, tone), BUBBLE_RADIUS, right ? "right" : "left"));
+    .children(insetStripe(bubbleTone(t, tone), BUBBLE_RADIUS, right ? "right" : "left"));
 
 function drawBubble(row, look) {
   const { t } = look;

@@ -3174,11 +3174,30 @@ test("an approval's stripe follows the card's rounded corners: its two ends are 
   assertStripeFollowsCorners(box, box.with.rounded[0] - box.with.border[0], DARK.blocked, "left");
 });
 
-test("a bubble's stripe follows the bubble's rounded corners as an approval's does, at the left or with \"bubbleSide\": \"right\" at the right", async () => {
+test("a bubble's stripe has the shape of an inset shadow on the rounded bubble: its ends run into the corners and thin there, between the corner's curve and that curve moved in by the stripe's width, at the left or with \"bubbleSide\": \"right\" at the right", async () => {
+  const [s, round] = [chat.STRIPE, (p) => p.map((n) => Math.round(n * 1000) / 1000)];
   for (const bubbleSide of ["left", "right"]) {
     const { view } = await loadedChat({ settingsText: JSON.stringify({ bubbleSide }) });
     const bubble = bubbleIn(drawnRow(view, "u1"));
-    assertStripeFollowsCorners(bubble, bubble.with.rounded[0], DARK["copper-blue"], bubbleSide);
+    const r = bubble.with.rounded[0];
+    const other = bubbleSide === "left" ? "right" : "left";
+    const x = (n) => (bubbleSide === "left" ? n : r + s - n);
+    const middle = bubble.kids.filter((e) => e.with?.absolute && e.kind !== "path");
+    assert.deepEqual(middle.map((e) => [e.with.w, e.with.top, e.with.bottom, e.with[bubbleSide], e.with[other], e.with.bg]), [[[s], [r], [r], [0], undefined, [DARK["copper-blue"]]]], bubbleSide);
+    const ends = bubble.kids.filter((e) => e.with?.absolute && e.kind === "path");
+    // [from, to, the arc's centre or the line] for each part of the ruling's paths, the bottom end in its own box r high.
+    const expected = {
+      top: [[[r, 0], [0, r], [r, r]], [[0, r], [s, r], "line_to"], [[s, r], [r + s, 0], [r + s, r]]],
+      bottom: [[[0, 0], [r, r], [r, 0]], [[r, r], [r + s, r], "line_to"], [[r + s, r], [s, 0], [r + s, 0]]],
+    };
+    for (const at of ["top", "bottom"]) {
+      const end = ends.find((e) => e.with[at]);
+      assert.deepEqual([end.with[at], end.with[bubbleSide], end.with[other], end.with.w, end.with.h, end.path.fill, end.paint], [[0], [0], undefined, [r + s], [r], true, DARK["copper-blue"]], `${bubbleSide} ${at}`);
+      const drawn = segmentsOf(end.path).map(([from, to, name, args]) => [round(from), round(to), name === "arc_to" ? (assert.deepEqual(args.slice(0, 3), [r, r, 0]), round(arcCentre(from, args))) : name]);
+      const mirrored = expected[at].map(([from, to, how]) => [[x(from[0]), from[1]], [x(to[0]), to[1]], Array.isArray(how) ? [x(how[0]), how[1]] : how]);
+      assert.deepEqual(drawn, mirrored, `${bubbleSide} ${at}`);
+    }
+    assert.equal(ends.length, 2, bubbleSide);
   }
 });
 
