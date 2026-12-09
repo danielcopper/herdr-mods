@@ -332,8 +332,8 @@ export const startModal = {
             .border_t(1)
             .border_color(t.border)
             .child(div().flex_1().text_size(12).text_color(t.muted).child(m.busy ?? hint))
-            .child(button(t, "start-cancel", "Abbrechen Esc", false, (cx) => b.closeModal(cx), Boolean(m.busy)))
-            .child(button(t, "start-go", "Starten ↵", true, (cx) => startModal.start(b, cx), Boolean(m.busy))),
+            .child(button(t, "start-cancel", "Abbrechen Esc", false, (cx) => b.closeModal(cx), { disabled: Boolean(m.busy) }))
+            .child(button(t, "start-go", "Starten ↵", true, (cx) => startModal.start(b, cx), { disabled: Boolean(m.busy) })),
         ),
       listShield(b),
     );

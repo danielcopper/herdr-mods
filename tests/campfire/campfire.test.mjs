@@ -57,7 +57,7 @@ const CHAT_SETTINGS = `${APP_HOME}/campfire/settings.json`;
 // selection, the cursor after it, "change" and then "submit" told, with
 // `shift` and `secondary` (Ctrl+Enter). replace() puts text in place of the
 // selection as typing does; focus() gives it the keyboard (host.keyboard
-// "field"), loseFocus() tells "blur"; set_auto_grow is recorded in `autoGrow`.
+// "field") and tells "focus", loseFocus() tells "blur"; set_auto_grow is recorded in `autoGrow`.
 function textarea(host, opts) {
   let value = "";
   let range = { start: 0, end: 0 };
@@ -87,7 +87,10 @@ function textarea(host, opts) {
       on.change?.({}, { notify: () => {} });
     },
     set_auto_grow: (min, max) => (area.autoGrow = [min, max]),
-    focus: () => (host.keyboard = "field"),
+    focus: () => {
+      host.keyboard = "field";
+      on.focus?.({}, { notify: () => {} });
+    },
     loseFocus: (cx) => cx.call((own) => on.blur?.({}, own)),
     type: (text, cx) => {
       value = text;
@@ -102,6 +105,13 @@ function textarea(host, opts) {
     },
   };
   return area;
+}
+
+// herdr's PathBuilder: each command recorded in order, build() the path with them.
+function pathBuilder(fill, width) {
+  const commands = [];
+  const builder = new Proxy({}, { get: (_t, name) => (name === "build" ? () => ({ fill, width, commands }) : (...args) => (commands.push([name, ...args]), builder)) });
+  return builder;
 }
 
 // The fake herdr: fetch calls wait until a test answers them; terminals() is
@@ -149,6 +159,9 @@ function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVE
       return host.settingsText;
     },
     image: (path) => Object.assign(element("image"), { path }),
+    "PathBuilder.fill": () => pathBuilder(true, 0),
+    "PathBuilder.stroke": (width) => pathBuilder(false, width),
+    "window.paint_path": (path, paint) => Object.assign(element("path"), { path, paint }),
     copyProps: props,
     focus,
     zoom,
@@ -347,7 +360,7 @@ test("the recorded sequence's conversation draws as bubbles for the person's mes
     const want = expected[i];
     if (want.kind === "user") {
       const bubble = find(row, (e) => e.with.bg && e.with.rounded);
-      assert.ok(find(row, (e) => e.calls.some(([p]) => p === "justify_end")), "a bubble stands at the right");
+      assert.ok(find(row, (e) => e.calls.some(([p]) => p === "justify_start")), "a bubble stands at the left, as by default");
       assert.equal(textOf(bubble), want.text);
       assert.equal(find(row, (e) => e.kind === "textview"), null);
     } else {
@@ -462,7 +475,7 @@ test("a row is measured in the shape it is drawn in: the drawn row's wrappers, a
   const { rows } = SAVED_CONVERSATION.conversation;
   assert.equal(measuring(tree).length, rows.length);
   rows.forEach((row, i) => {
-    const measured = byId(byId(tree, "campfire-measure"), `measure-${row.id}:${row.text.length}`);
+    const measured = find(byId(tree, "campfire-measure"), (e) => e.with.w && e.with.id?.[0]?.startsWith("measure-") && rowIdOf(e) === row.id);
     assert.deepEqual(measured.with.w, [500], row.id);
     assert.deepEqual(shape(measured.kids[0]), shape(drawn[i]), row.id);
   });
@@ -666,10 +679,25 @@ test("the chat says when it could not read some of the rows it received, below t
   assert.equal(byId(view.render(), "campfire-dropped"), null);
 });
 
+const HUE_SLOTS = { blue: "ansi4", violet: "ansi5", teal: "ansi6", green: "ansi2", yellow: "ansi3" };
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const laidOver = (top, alpha, ground) => {
+  const a = parseInt(alpha, 16) / 255;
+  return `#${rgbOf(top).map((c, i) => Math.round(c * a + rgbOf(ground)[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
+};
+// The colors the chat may draw in: herdr's names, the picked answer's accent, copper's colors or the theme's own hues and their tints.
+const themeColors = (colors, copper) => new Set([
+  ...["surface", "raised", "foreground", "muted", "dim", "border", "working", "blocked", "accent", "canvas", "input", "selected"].map((n) => colors[n]),
+  `${colors.accent.slice(0, 7)}80`,
+  ...(copper
+    ? [...chat.BUBBLE_TONES.flatMap((tone) => [`copper-${tone}`, `copper-${tone}-4`]), "copper-orange-text", "copper-red-text", "copper-neutral-4"].map((n) => colors[n])
+    : chat.BUBBLE_TONES.flatMap((tone) => [colors[HUE_SLOTS[tone]], laidOver(colors[HUE_SLOTS[tone]], "2e", colors.surface)])),
+]);
+
 test("each draw takes its colors from the theme it draws in: copper-dark, catppuccin-mocha, copper-light", async () => {
   const { view, cx, host } = await loadedChat();
   measureAll(view, cx, () => 40);
-  for (const colors of [copperTheme("dark"), catppuccinTheme(), copperTheme("light")]) for (const n of ["dim", "border", "working"]) assert.match(colors[n], /^#/, n);
+  for (const colors of [copperTheme("dark"), catppuccinTheme(), copperTheme("light")]) for (const n of ["dim", "border", "working", "blocked", "accent", "canvas", "input", "selected"]) assert.match(colors[n], /^#/, n);
   host.settingsText = '{"thinking":"shown","x":';
   await cx.tick();
   await host.answer(ok(JSON.stringify({ ...LIVE_ANSWER.served.writing, version: 1 })));
@@ -678,9 +706,9 @@ test("each draw takes its colors from the theme it draws in: copper-dark, catppu
     host.colors = colors;
     const tree = view.render();
     const drawn = [tree, ...drawnRows(listOf(tree))].flatMap((el) => findAll(el, () => true));
-    const used = drawn.flatMap((e) => ["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]));
+    const used = drawn.flatMap((e) => [...["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]), ...(e.kind === "path" ? [e.paint] : [])]);
     assert.ok(used.length > 0);
-    const named = new Set(["surface", "raised", "foreground", "muted", "dim", "border", "working"].map((n) => colors[n]));
+    const named = themeColors(colors, name.startsWith("copper"));
     assert.deepEqual(used.filter((c) => !named.has(c)), [], name);
     assert.ok(used.every((c) => /^#[0-9a-f]{6,8}$/.test(c)), name);
   }
@@ -797,6 +825,7 @@ test("a growing answer shows its new text together with the height measured for 
   resized(view.render(), { width: 500, height: 800 }, cx);
   measureAll(view, cx, () => 40);
   await polled(live, writing("Ja: "));
+  await cx.fire();
   measureAll(view, cx, () => 40);
   const answer = () => [shown(view).at(-2), listOf(view.render()).sizes.at(-2)];
   assert.deepEqual(answer(), ["Ja: ", 40 + chat.ROW_GAP]);
@@ -824,21 +853,22 @@ test("a saved answer that takes the place of a live one still being measured sho
   assert.deepEqual(answer(), [ANSWERED, 66 + chat.ROW_GAP]);
 });
 
-test('a thinking streams open, then folds to one line with its duration, by default and with "folds"; a click opens it, another folds it again', async () => {
+test('a thinking streams open, then after its delay folds to one line with its duration, by default and with "folds"; a click opens it, another folds it again', async () => {
   for (const settingsText of [null, '{"thinking":"folds"}']) {
     const live = await liveChat({ settingsText });
     const { view, cx } = live;
     assert.deepEqual(shown(view).at(-2), "Denkt … | Ich lese erst die Funktion.");
     await polled(live, LIVE_ANSWER.served.writing);
-    assert.deepEqual(shown(view).slice(-4, -1), ["▸ Gedacht · 3 s", "▸ Gedacht · 9 s", ANSWERED]);
+    await cx.fire();
+    assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED]);
     const list = listOf(view.render());
     cx.call((own) => list.with.on_item_click[0]("thinking-1", own));
-    assert.deepEqual(shown(view).slice(-4, -2), ["▾ Gedacht · 3 s | Ich lese erst die Funktion.", "▸ Gedacht · 9 s"]);
+    assert.deepEqual(shown(view).slice(-4, -2), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▸Gedacht9 s"]);
     cx.call((own) => list.with.on_item_click[0]("thinking-1", own));
     cx.call((own) => list.with.on_item_click[0]("a1", own));
-    assert.deepEqual(shown(view).slice(-4, -2), ["▸ Gedacht · 3 s", "▸ Gedacht · 9 s"]);
+    assert.deepEqual(shown(view).slice(-4, -2), ["▸Gedacht3 s", "▸Gedacht9 s"]);
     await polled(live, LIVE_ANSWER.served.written);
-    assert.deepEqual(shown(view).slice(-3), ["▸ Gedacht · 3 s", "▸ Gedacht · 9 s", ANSWERED], "kept before the saved answer");
+    assert.deepEqual(shown(view).slice(-3), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], "kept before the saved answer");
   }
 });
 
@@ -855,27 +885,81 @@ test('a thinking without text, as Claude Code sends it without showThinkingSumma
     const { view, cx } = live;
     assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Denkt …", 0]);
     await polled(live, served(text, TEXTLESS_THINKING.served.writing));
-    assert.deepEqual(shown(view).slice(-4, -1), ["Gedacht · 3 s", "Gedacht · 9 s", ANSWERED]);
+    assert.deepEqual(shown(view).slice(-4, -1), ["Gedacht3 s", "Gedacht9 s", ANSWERED]);
     assert.deepEqual([bodies(view, "thinking-1"), bodies(view, "thinking-2")], [0, 0]);
     measureAll(view, cx, () => 40);
     cx.call((own) => listOf(view.render()).with.on_item_click[0]("thinking-1", own));
-    assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Gedacht · 3 s", 0]);
+    assert.deepEqual([textOf(drawnOf(view, "thinking-1")), bodies(view, "thinking-1")], ["Gedacht3 s", 0]);
     assert.deepEqual(measuring(view.render()).map(rowIdOf), [], "nothing measured anew");
     await polled(live, served(text, TEXTLESS_THINKING.served.written));
-    assert.deepEqual(shown(view).slice(-3), ["Gedacht · 3 s", "Gedacht · 9 s", ANSWERED]);
+    assert.deepEqual(shown(view).slice(-3), ["Gedacht3 s", "Gedacht9 s", ANSWERED]);
   }
 });
 
 test('with "shown" a thinking stays open once it has ended; with "hidden" none shows, while it lasts or after', async () => {
   const open = await liveChat({ settingsText: '{"thinking":"shown"}' });
   await polled(open, LIVE_ANSWER.served.written);
-  assert.deepEqual(shown(open.view).slice(-3), ["▾ Gedacht · 3 s | Ich lese erst die Funktion.", "▾ Gedacht · 9 s | Minuten fehlen noch.", ANSWERED]);
+  assert.deepEqual(shown(open.view).slice(-3), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED]);
   const hidden = await liveChat({ settingsText: '{"thinking":"hidden"}' });
   assert.deepEqual(shown(hidden.view), [...SAVED_SHOWN, "[mods/campfire/fire.gif] | Arbeitet"]);
   await polled(hidden, LIVE_ANSWER.served.writing);
   assert.deepEqual(shown(hidden.view).slice(-2), [ANSWERED, "[mods/campfire/fire.gif] | Arbeitet"]);
   await polled(hidden, LIVE_ANSWER.served.written);
   assert.deepEqual(shown(hidden.view), [...SAVED_SHOWN, ANSWERED]);
+});
+
+test('with "folds" a thinking that ends stays open for three seconds by default or the seconds "thinkingFoldSeconds" gives, then folds; one already ended when the chat loads is folded', async () => {
+  for (const [settingsText, ms] of [[null, 3000], ['{"thinkingFoldSeconds":5}', 5000], ['{"thinking":"folds","thinkingFoldSeconds":1.5}', 1500], ['{"thinkingFoldSeconds":60}', 60000]]) {
+    const live = await liveChat({ settingsText });
+    const { view, cx } = live;
+    await polled(live, LIVE_ANSWER.served.writing);
+    assert.deepEqual(shown(view).slice(-4, -1), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED], String(settingsText));
+    assert.deepEqual(cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [ms], String(settingsText));
+    assert.ok((await cx.fireOne(cx.later.find((fn) => fn.ms === ms))) > 0, `the fold asks for a redraw, ${settingsText}`);
+    assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], String(settingsText));
+  }
+  const loaded = await liveChat({}, LIVE_ANSWER.served.written);
+  await polled(loaded, LIVE_ANSWER.served.written, false);
+  assert.deepEqual(shown(loaded.view).slice(-3), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], "ended before the chat loaded");
+  const atOnce = await liveChat({ settingsText: '{"thinkingFoldSeconds":0}' });
+  await polled(atOnce, LIVE_ANSWER.served.writing);
+  assert.deepEqual(shown(atOnce.view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], "0 folds it at once");
+});
+
+test("two thinkings that end in different polls each stay open for their own delay", async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  const [first, second] = LIVE_ROWS;
+  const firstEnded = { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, rows: [first, { id: second.id, kind: "thinking", text: second.text }] } };
+  await polled(live, firstEnded);
+  const firstFold = cx.later.find((fn) => fn.ms === 3000);
+  await cx.fireOne(cx.later.find((fn) => fn.ms === chat.LIVE_MS));
+  await host.answer(ok(JSON.stringify(LIVE_ANSWER.served.writing)));
+  assert.equal(cx.later.filter((fn) => fn.ms === 3000).length, 2);
+  await cx.fireOne(firstFold);
+  assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED]);
+  await cx.fireOne(cx.later.find((fn) => fn.ms === 3000));
+  assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED]);
+});
+
+test("a click on a thinking while it stays open folds it at once, and it stays as the click left it", async () => {
+  const live = await liveChat();
+  const { view, cx } = live;
+  const click = (id) => cx.call((own) => listOf(view.render()).with.on_item_click[0](id, own));
+  await polled(live, LIVE_ANSWER.served.writing);
+  click("thinking-1");
+  assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED]);
+  click("thinking-1");
+  await cx.fire();
+  assert.deepEqual(shown(view).slice(-4, -1), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▸Gedacht9 s", ANSWERED]);
+});
+
+test('with "shown" or "hidden" a thinking that ends waits for no delay', async () => {
+  for (const settingsText of ['{"thinking":"shown"}', '{"thinking":"hidden"}']) {
+    const live = await liveChat({ settingsText });
+    await polled(live, LIVE_ANSWER.served.writing);
+    assert.deepEqual(live.cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [], settingsText);
+  }
 });
 
 test("a change of the settings file shows at the next watch", async () => {
@@ -886,10 +970,14 @@ test("a change of the settings file shows at the next watch", async () => {
   assert.deepEqual(shown(live.view), [...SAVED_SHOWN, ANSWERED]);
 });
 
-test("the chat names a problem of its settings file in a line below the conversation, and thinking folds as by default", async () => {
+test("the chat names a problem of its settings file in a line below the conversation, and thinking folds as by default, three seconds after it ends", async () => {
   const name = "~/.config/herdr-app/campfire/settings.json";
   const cases = [
     ['{"thinking":"open"}', `„thinking“ in ${name} ist "open", nicht "shown", "folds" oder "hidden"; es gilt "folds"`],
+    ['{"thinkingFoldSeconds":"3"}', `„thinkingFoldSeconds“ in ${name} ist "3", keine Zahl von 0 bis 60; es gilt 3`],
+    ['{"thinkingFoldSeconds":-1}', `„thinkingFoldSeconds“ in ${name} ist -1, keine Zahl von 0 bis 60; es gilt 3`],
+    ['{"thinkingFoldSeconds":60.5}', `„thinkingFoldSeconds“ in ${name} ist 60.5, keine Zahl von 0 bis 60; es gilt 3`],
+    ['{"thinkingFoldSeconds":1e400}', `„thinkingFoldSeconds“ in ${name} ist Infinity, keine Zahl von 0 bis 60; es gilt 3`],
     ["{", /ist kein gültiges JSON: /],
     ["[]", `${name}: Oben muss ein Objekt stehen`],
     [new Error("permission denied\nmore"), `${name} ließ sich nicht lesen: permission denied`],
@@ -897,10 +985,12 @@ test("the chat names a problem of its settings file in a line below the conversa
   for (const [settingsText, problem] of cases) {
     const live = await liveChat({ settingsText });
     await polled(live, LIVE_ANSWER.served.written);
+    assert.deepEqual(live.cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [3000], String(settingsText));
+    await live.cx.fire();
     const said = textOf(byId(live.view.render(), "campfire-settings"));
     if (problem instanceof RegExp) assert.match(said, problem);
     else assert.equal(said, problem);
-    assert.deepEqual(shown(live.view).slice(-3, -1), ["▸ Gedacht · 3 s", "▸ Gedacht · 9 s"]);
+    assert.deepEqual(shown(live.view).slice(-3, -1), ["▸Gedacht3 s", "▸Gedacht9 s"]);
   }
   for (const settingsText of [null, "{}", '{"thinking":"folds"}']) {
     const fine = await liveChat({ settingsText });
@@ -927,9 +1017,10 @@ test("the working line with the fire stands below the newest row while the sessi
 test("while the session is busy the chat asks again after a short while; idle, at each watch", async () => {
   const live = await liveChat();
   const { cx, host } = live;
-  assert.deepEqual(cx.later.length, 1, "asks again soon");
+  const asks = () => cx.later.filter((fn) => fn.ms === chat.LIVE_MS).length;
+  assert.deepEqual(asks(), 1, "asks again soon");
   await polled(live, LIVE_ANSWER.served.written);
-  assert.deepEqual(cx.later.length, 0, "idle: no sooner than the next watch");
+  assert.deepEqual(asks(), 0, "idle: no sooner than the next watch");
   await cx.tick();
   assert.equal(host.calls.filter((c) => !c.done).length, 1);
 });
@@ -983,6 +1074,7 @@ test("a click that opens or folds a thinking measures it again, and the list tak
   const live = await liveChat();
   const { view, cx } = live;
   await polled(live, LIVE_ANSWER.served.writing);
+  await cx.fire();
   measureAll(view, cx, () => 40);
   const sizeOf = (id) => {
     const list = listOf(view.render());
@@ -996,9 +1088,9 @@ test("a click that opens or folds a thinking measures it again, and the list tak
   assert.equal(sizeOf("thinking-1"), 40 + chat.ROW_GAP);
   click("thinking-1");
   assert.ok(measuring(view.render()).map(rowIdOf).includes("thinking-1"), "measured open");
-  assert.deepEqual([shownOf("thinking-1"), sizeOf("thinking-1")], ["▸ Gedacht · 3 s", 40 + chat.ROW_GAP], "folded until its open height is known");
+  assert.deepEqual([shownOf("thinking-1"), sizeOf("thinking-1")], ["▸Gedacht3 s", 40 + chat.ROW_GAP], "folded until its open height is known");
   measureAll(view, cx, (el) => (rowIdOf(el) === "thinking-1" ? 90 : 40));
-  assert.deepEqual([shownOf("thinking-1"), sizeOf("thinking-1")], ["▾ Gedacht · 3 s | Ich lese erst die Funktion.", 90 + chat.ROW_GAP]);
+  assert.deepEqual([shownOf("thinking-1"), sizeOf("thinking-1")], ["▾Gedacht3 s | Ich lese erst die Funktion.", 90 + chat.ROW_GAP]);
   click("thinking-1");
   assert.equal(sizeOf("thinking-1"), 40 + chat.ROW_GAP, "folded, at its folded height again");
 });
@@ -1042,7 +1134,7 @@ test("the chat counts the live rows it cannot read with the saved ones, a durati
   const liveRows = [{ id: "answer-1", kind: "answer", text: "Ja", ms: 5 }, { id: "thinking-1", kind: "thinking", text: "Hm", ms: 5 }];
   const { view } = await liveChat({}, { version: 1, rows, live: { connected: true, state: "idle", rows: liveRows } });
   assert.equal(textOf(byId(view.render(), "campfire-dropped")), chat.NOTICES.dropped(2));
-  assert.deepEqual(shown(view).slice(-2), [SAVED_SHOWN.at(-1), "▸ Gedacht · 1 s"]);
+  assert.deepEqual(shown(view).slice(-2), [SAVED_SHOWN.at(-1), "▸Gedacht1 s"]);
 });
 
 test("a request that gets no answer holds the next ones back until it is overdue; then the chat asks anew, and the late answer is dropped", async () => {
@@ -1268,14 +1360,15 @@ test('the chat names a value of "start" it does not know in its line of settings
   assert.deepEqual(rootOf(written(host)[0]).children[1].children[0], termBlock("p-term", TERM, { hidden: true }));
 });
 
-test("where herdr's layout document cannot be read, the chat says so in a line below the conversation", async () => {
+test("where herdr's layout document cannot be read, the chat says so in a line with the blocked dot below the conversation", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.docAnswer = () => ({ error: { message: "no document herdr-app\nmore" } });
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, chatCx());
   await settle();
-  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unpaired("no document herdr-app"));
+  const line = byId(view.render(), "campfire-pair");
+  assert.deepEqual([textOf(line), find(line, isDot).with.bg], [chat.NOTICES.unpaired("no document herdr-app"), [DARK.blocked]]);
 });
 
 test("mod.open opens campfire as a popup of one pixel without a frame: the copy that swaps the pair", () => {
@@ -1360,7 +1453,7 @@ test("where herdr's layout document cannot be read, the chat tries again a watch
   assert.equal(byId(view.render(), "campfire-pair"), null);
 });
 
-test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line", async () => {
+test("while herdr's panes and the document disagree for good, the chat tries less and less often, and from the third round of 20 reads says why in a line with a ring, since it asks nothing of the person", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.paneList = [...panesOf(host.layout.value), { pane: "p-new", tab: "c1", terminal: "t12" }];
   const cx = chatCx();
@@ -1383,6 +1476,8 @@ test("while herdr's panes and the document disagree for good, the chat tries les
     assert.equal(host.docCalls.length, 20 * (skipped + 1));
   }
   assert.equal(textOf(line()), chat.NOTICES.waiting);
+  const mark = find(line(), isDot).with;
+  assert.deepEqual([mark.border, mark.bg], [[1.5], undefined]);
   assert.deepEqual(written(host), []);
 });
 
@@ -1440,10 +1535,11 @@ test("a swap with no terminal to name, or for a terminal herdr shows in no pane,
   assert.deepEqual([lost.host.ran, written(lost.host), lost.host.closed], [[], [], [OVERLAY]]);
 });
 
-test("a chat beside its terminal in a column makes no pair and says so in a line", async () => {
+test("a chat beside its terminal in a column makes no pair and says so in a line with the blocked dot", async () => {
   const { view, host } = await pairChat({ layout: layoutOf({ id: "s-root", type: "column", children: [termBlock("p-term"), chatBlock("p-chat")] }) });
   assert.deepEqual(written(host), []);
-  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.apart);
+  const line = byId(view.render(), "campfire-pair");
+  assert.deepEqual([textOf(line), find(line, isDot).with.bg], [chat.NOTICES.apart, [DARK.blocked]]);
 });
 
 test("a chat the terminal's label names already adds the label campfire.paired where it is missing, and writes nothing where both are there", async () => {
@@ -1924,11 +2020,11 @@ test("Ctrl+Enter while no answer runs sends the field's text at once and stops n
   assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
 });
 
-test('while the session works "Stop" stands beside the field in place of "Senden" and ends the running answer with Escape in the terminal, as the person\'s own Stop; idle, "Senden" sends', async () => {
+test("while the session works the square that stops stands in the field in place of the arrow that sends and ends the running answer with Escape in the terminal, as the person's own Stop; idle, the arrow sends", async () => {
   const live = await liveChat();
   const { view, cx, host } = live;
   assert.equal(byId(view.render(), "campfire-send"), null);
-  assert.equal(textOf(byId(view.render(), "campfire-stop")), "Stop");
+  assert.deepEqual(byId(view.render(), "campfire-stop").with.accessibility_label, [chat.FIELD_TEXT.stop]);
   click(view, cx, "campfire-stop");
   await settle();
   assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
@@ -1944,7 +2040,7 @@ test('while the session works "Stop" stands beside the field in place of "Senden
   assert.equal(host.field.value(), "");
 });
 
-test('"Stop" stands beside the field also while the session waits on the person, as on a permission prompt', async () => {
+test("the square that stops stands in the field also while the session waits on the person, as on a permission prompt", async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, cx, host } = live;
   await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, state: "waiting" } }, false);
@@ -1956,7 +2052,7 @@ test('"Stop" stands beside the field also while the session waits on the person,
   assert.deepEqual(posted(host), []);
 });
 
-test('"Stop" stands beside the field also while herdr reports the terminal working or waiting on the person with no answer running, as when a Code Mode script that outlived its turn asks a question; it presses Escape there', async () => {
+test('the square that stops stands in the field also while herdr reports the terminal working or waiting on the person with no answer running, as when a Code Mode script that outlived its turn asks a question; it presses Escape there', async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   assert.equal(byId(view.render(), "campfire-stop"), null);
   for (const status of ["working", "blocked"]) {
@@ -1973,7 +2069,7 @@ test('"Stop" stands beside the field also while herdr reports the terminal worki
   assert.equal(byId(view.render(), "campfire-field-problem"), null);
 });
 
-test("Ctrl+Enter stops by the stop button's rule: also while herdr reports the terminal working with no answer running, and sends once it is idle", async () => {
+test("Ctrl+Enter stops by the rule of the square that stops: also while herdr reports the terminal working with no answer running, and sends once it is idle", async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   host.agentList = [{ address: TERM, status: "working" }];
   host.field.type(SENT_MESSAGE.text, cx);
@@ -1985,7 +2081,7 @@ test("Ctrl+Enter stops by the stop button's rule: also while herdr reports the t
   assert.deepEqual(posted(host).map(([path, body]) => [path, body.text, body.lane]), [["/send", SENT_MESSAGE.text, "queue"]]);
 });
 
-test('"Stop" presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
+test('the square that stops presses Escape only while herdr reports the terminal working or waiting on the person, never idle or done, where a second Escape opens Rewind or clears the prompt; there, while the helper process still sees an answer running, it ends it with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   for (const status of ["idle", "done"]) {
     host.agentList = [{ address: TERM, status }, { address: "t9", status: "working" }];
@@ -2000,7 +2096,7 @@ test('"Stop" presses Escape only while herdr reports the terminal working or wai
   assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
 });
 
-test('one Escape per press of "Stop": the next only a second after the last, whatever herdr reports meanwhile', async () => {
+test('one Escape per click on the square that stops: the next only a second after the last, whatever herdr reports meanwhile', async () => {
   const { view, cx, host } = await liveChat();
   const realNow = Date.now;
   let now = 50_000;
@@ -2063,7 +2159,7 @@ test("a terminal herdr reports idle only during the last of the checks after an 
   assert.equal(byId(view.render(), "campfire-field-problem"), null);
 });
 
-test('where hc cannot press Escape, or the terminal is on another machine, "Stop" goes to campfire-claude, which ends the turn with $.turn.abort', async () => {
+test('where hc cannot press Escape, or the terminal is on another machine, the square that stops goes to campfire-claude, which ends the turn with $.turn.abort', async () => {
   const { view, cx, host } = await liveChat();
   host.hcAnswer = (args) => (args[0] === "keys" ? { code: 1, stdout: "", stderr: "no such terminal" } : undefined);
   click(view, cx, "campfire-stop");
@@ -2082,7 +2178,7 @@ test('where hc cannot press Escape, or the terminal is on another machine, "Stop
   assert.equal(pressedKeys(host).length, 2);
 });
 
-test('where herdr lists no agent for the terminal, the helper process decides: while the session waits on the person with no answer running, as on a dialog of its own, "Senden" stays beside the field, and while campfire-claude is not connected no "Stop" shows; where herdr reports the terminal waiting, "Stop" stands there', async () => {
+test('where herdr lists no agent for the terminal, the helper process decides: while the session waits on the person with no answer running, as on a dialog of its own, the arrow that sends stays in the field, and while campfire-claude is not connected no square that stops shows; where herdr reports the terminal waiting, the square stands there', async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.stopped);
   const { view, host } = live;
   const waiting = (served, more = {}) => ({ ...served, live: { ...served.live, state: "waiting", ...more } });
@@ -2323,7 +2419,7 @@ test('a message whose sending failed in the chat goes back into the field with "
   for (const id of [kept, dropped]) assert.equal(byId(view.render(), `campfire-message-${id}`), null);
 });
 
-test('the chat offers only the verbs and lanes the helper process names: without any, no field, no "Senden" and no "Stop"; without the queue lane, Alt+Enter sends nothing and Ctrl+X promises no queueing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
+test('the chat offers only the verbs and lanes the helper process names: without any, no field, no arrow that sends and no square that stops; without the queue lane, Alt+Enter sends nothing and Ctrl+X promises no queueing; without stop, Ctrl+Enter sends nothing; without the steer lane, Enter sends nothing and a waiting message has no "Jetzt senden"', async () => {
   const { capabilities, ...bare } = LIVE_ANSWER.served.thinking;
   assert.ok(capabilities);
   const live = await liveChat({}, bare);
@@ -2520,14 +2616,14 @@ test("an open approval stands above the text field with its tool, command and de
   const { view } = await liveChat({}, APPROVALS.open);
   const box = byId(byId(view.render(), "campfire-bottom"), "campfire-approval");
   assert.ok(box, "above the text field, not in the conversation");
-  assert.equal(textOf(byId(box, "campfire-approval-head")), "Bash · 1 von 2");
+  assert.equal(textOf(byId(box, "campfire-approval-head")), "AnfrageBash1 von 2");
   assert.equal(textOf(byId(box, "campfire-approval-command")), COMMAND.served.command);
   assert.equal(textOf(byId(box, "campfire-approval-description")), COMMAND.served.description);
   assert.equal(textOf(byId(box, "campfire-approval-question")), "Möchtest du fortfahren?");
   assert.deepEqual(["once", "always", "reject"].map((c) => textOf(byId(box, `campfire-approval-${c}`))), [
-    "1. Ja",
-    "2. Ja, und nicht mehr fragen bei: git tag * (für dieses Projekt)",
-    "3. Nein",
+    "1Ja",
+    "2Ja, und nicht mehr fragen bei: git tag * (für dieses Projekt)",
+    "3Nein",
   ]);
   assert.ok(!shown(view).some((s) => s.includes(COMMAND.served.command)));
 });
@@ -2535,7 +2631,7 @@ test("an open approval stands above the text field with its tool, command and de
 test("a request without a suggested rule offers no second answer, also where a helper process names it: yes is 1, no is 2", async () => {
   const { view, cx, host } = await liveChat({}, openWith([{ ...PLAIN.served, choices: ["once", "always", "reject"] }]));
   assert.equal(byId(approvalBox(view), "campfire-approval-always"), null);
-  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-reject")), "2. Nein");
+  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-reject")), "2Nein");
   approvalKey(view, cx, "2");
   await settle();
   assert.deepEqual(replies(host), [PLAIN.replies.reject]);
@@ -2581,7 +2677,7 @@ test("a request the chat cannot read in full, or with no answer it offers, is no
 
 test("a sub-agent's request names the agent", async () => {
   const { view } = await liveChat({}, openWith([FOLDER.served]));
-  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "Bash · vom Agenten Tests prüfen (general-purpose)");
+  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "AnfrageBash · vom Agenten Tests prüfen (general-purpose)");
 });
 
 test("the number keys answer a request, as do the arrow keys and Enter, a click, and Esc, which refuses; each answer goes to the helper process as its choice; a key held with a modifier goes on to herdr", async () => {
@@ -2654,7 +2750,7 @@ test("while a request shows it has the keyboard; after the answer the keyboard i
   assert.equal(host.keyboard, "approval");
   approvalKey(view, cx, "1");
   assert.equal(host.keyboard, "approval", "the sub-agent's request is next");
-  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "Bash · vom Agenten Tests prüfen (general-purpose)");
+  assert.equal(textOf(byId(approvalBox(view), "campfire-approval-head")), "AnfrageBash · vom Agenten Tests prüfen (general-purpose)");
   approvalKey(view, cx, "1");
   assert.equal(host.keyboard, "field");
   assert.equal(approvalBox(view), null);
@@ -2676,7 +2772,7 @@ test("a request that comes while the terminal's pane has the keyboard leaves it 
   assert.equal(host.keyboard, "approval");
 });
 
-test("the text field is locked while a request is open: it sends nothing and offers no Senden, and Stop still stands", async () => {
+test("the text field is locked while a request is open: it sends nothing and offers no arrow that sends, and the square that stops still stands", async () => {
   const { view, cx, host } = await liveChat({}, openWith([COMMAND.served], { live: { ...APPROVALS.open.live, approvals: [COMMAND.served], answering: false, state: "waiting" } }));
   host.field.type("Lass das.", cx);
   act(view, cx, chat.FIELD_ACTIONS.send);
@@ -2687,7 +2783,7 @@ test("the text field is locked while a request is open: it sends nothing and off
   assert.equal(byId(view.render(), "campfire-send"), null);
   assert.deepEqual(find(view.render(), (e) => e.kind === "textarea").with.disabled, [true]);
   await polled({ cx, host }, openWith([COMMAND.served]), false);
-  assert.ok(byId(view.render(), "campfire-stop"), "Stop ends the running answer and the request with it");
+  assert.ok(byId(view.render(), "campfire-stop"), "the square ends the running answer and the request with it");
 });
 
 test('while a request is open a held message offers no "Jetzt senden", as the terminal takes no message while its dialog is open; "Zurück ins Feld" and "Verwerfen" stay', async () => {
@@ -2772,4 +2868,478 @@ test("a chat that could not draw a request does not say it is on screen: not whi
   unoffered.view.render();
   await unoffered.cx.tick();
   assert.equal(onScreen(unoffered.host.calls.at(-1)), null);
+});
+
+
+// The chat's design: the drawn tree read for each rule of its look.
+const DARK = copperTheme("dark");
+const MONO = "Sample Mono";
+const drawnRow = (view, id) => {
+  const list = listOf(view.render());
+  return drawnRows(list)[[...Array(list.count).keys()].find((i) => list.getKey(i) === id)];
+};
+const bubbleIn = (row) => find(row, (e) => e.with.max_w?.[0] === chat.BUBBLE_WIDTH);
+const stripeIn = (el) => find(el, (e) => e.with.absolute && e.with.w?.[0] === chat.STRIPE);
+const bordered = (el) => findAll(el, (e) => e.styles.some((s) => s.startsWith("border")));
+const isDot = (e) => e.with.w?.[0] === chat.DOT && e.with.h?.[0] === chat.DOT;
+
+test("a bubble stands at the left on raised, with a stripe in copper's blue at its outer edge, by default", async () => {
+  const { view } = await loadedChat();
+  const row = drawnRow(view, "u1");
+  const bubble = bubbleIn(row);
+  assert.ok(find(row, (e) => e.calls.some(([p]) => p === "justify_start")));
+  assert.deepEqual([bubble.with.bg, bubble.with.rounded, bubble.with.pl, bubble.with.pr], [[DARK.raised], [8], [14 + chat.STRIPE], [14]]);
+  const stripe = stripeIn(bubble);
+  assert.deepEqual([stripe.with.bg, stripe.with.left, stripe.with.right], [[DARK["copper-blue"]], [0], undefined]);
+  assert.equal(chat.CHAT_DEFAULTS.bubbleSide, "left");
+});
+
+test('"bubbleSide", "bubbleLook" and "bubbleTone" in the settings file set a bubble\'s side, a stripe or the whole bubble tinted, and its tone: copper\'s colors on a copper theme, the theme\'s own blue, violet, teal, green or yellow on another', async () => {
+  for (const tone of chat.BUBBLE_TONES) {
+    const right = await loadedChat({ settingsText: JSON.stringify({ bubbleSide: "right", bubbleTone: tone }) });
+    const row = drawnRow(right.view, "u1");
+    const stripe = stripeIn(bubbleIn(row));
+    assert.ok(find(row, (e) => e.calls.some(([p]) => p === "justify_end")), tone);
+    assert.deepEqual([stripe.with.bg, stripe.with.right, stripe.with.left, bubbleIn(row).with.pr], [[DARK[`copper-${tone}`]], [0], undefined, [14 + chat.STRIPE]], tone);
+    right.host.colors = catppuccinTheme();
+    assert.deepEqual(stripeIn(bubbleIn(drawnRow(right.view, "u1"))).with.bg, [catppuccinTheme()[HUE_SLOTS[tone]]], tone);
+    for (const side of ["left", "right"]) {
+      const filled = await loadedChat({ settingsText: JSON.stringify({ bubbleSide: side, bubbleLook: "fill", bubbleTone: tone }) });
+      const bubble = bubbleIn(drawnRow(filled.view, "u1"));
+      assert.equal(stripeIn(bubble), null, `${tone} ${side}`);
+      assert.deepEqual([bubble.with.bg, bubble.with.rounded, bubble.with[side === "left" ? "rounded_bl" : "rounded_br"]], [[DARK[`copper-${tone}-4`]], [12], [4]], `${tone} ${side}`);
+      const other = catppuccinTheme();
+      filled.host.colors = other;
+      const tinted = bubbleIn(drawnRow(filled.view, "u1")).with.bg[0];
+      const [own, ground] = [rgbOf(other[HUE_SLOTS[tone]]), rgbOf(other.surface)];
+      assert.match(tinted, /^#[0-9a-f]{6}$/, tone);
+      assert.ok(rgbOf(tinted).every((c, i) => c >= Math.min(own[i], ground[i]) && c <= Math.max(own[i], ground[i])), `${tone}: its tone laid over the surface`);
+      assert.ok(![other.raised, other.surface, other[HUE_SLOTS[tone]]].includes(tinted), `${tone}: a tint of the theme's own`);
+    }
+  }
+});
+
+test("a value of the bubble's settings that is none of its choices is named below the conversation, and the default holds", async () => {
+  const { view } = await loadedChat({ settingsText: '{"bubbleSide":"middle","bubbleLook":"glow","bubbleTone":"red"}' });
+  const file = "~/.config/herdr-app/campfire/settings.json";
+  assert.equal(textOf(byId(view.render(), "campfire-settings")), [
+    `„bubbleSide“ in ${file} ist "middle", nicht "left" oder "right"; es gilt "left"`,
+    `„bubbleLook“ in ${file} ist "glow", nicht "stripe" oder "fill"; es gilt "stripe"`,
+    `„bubbleTone“ in ${file} ist "red", nicht "blue", "violet", "teal", "green" oder "yellow"; es gilt "blue"`,
+  ].join("; "));
+  const row = drawnRow(view, "u1");
+  assert.ok(find(row, (e) => e.calls.some(([p]) => p === "justify_start")));
+  assert.deepEqual(stripeIn(bubbleIn(row)).with.bg, [DARK["copper-blue"]]);
+});
+
+test("what is said stands in the UI typeface and what is done in herdr's terminal font, smaller: a message and an answer have no font of their own; a command's bubble, a thinking's line and the working line take the terminal font", async () => {
+  const { view, host } = await liveChat();
+  host.settings = () => ({ zoom: 1, font_family: MONO });
+  const fonts = (el) => findAll(el, (e) => e.with.font_family).map((e) => e.with.font_family[0]);
+  assert.deepEqual(fonts(drawnRow(view, "u1")), []);
+  const answer = find(drawnRow(view, "a2"), (e) => e.with.text_size && find(e, (k) => k.kind === "textview"));
+  assert.deepEqual([fonts(drawnRow(view, "a2")), answer.with.text_size, answer.with.line_height], [[], [chat.ANSWER_SIZE], [`${chat.ANSWER_LINE}px`]]);
+  const loaded = await loadedChat();
+  loaded.host.settings = () => ({ zoom: 1, font_family: MONO });
+  assert.deepEqual(fonts(drawnRow(loaded.view, "c1")), [MONO]);
+  assert.equal(find(drawnRow(loaded.view, "c1"), (e) => e.with.font_family).with.text_size[0], chat.COMMAND_SIZE);
+  const thinking = drawnRow(view, "thinking-1");
+  const name = find(thinking, (e) => e.kids.includes(chat.THINKING_NOW));
+  assert.deepEqual([name.with.font_family, name.with.text_size], [[MONO], [chat.LINE_SIZE]]);
+  const working = drawnRow(view, chat.WORKING_ID);
+  assert.deepEqual(find(working, (e) => e.kids.includes(chat.WORKING)).with.font_family, [MONO]);
+  const thought = find(thinking, (e) => e.kids.some((k) => k.kind === "textview"));
+  assert.deepEqual([thought.with.font_family, thought.with.text_size], [undefined, [chat.THINKING_SIZE]]);
+});
+
+test("a bubble stands on raised and an approval's command on canvas; an answer's text and a thinking stand on nothing; only the text field and an approval have a border, no row of the conversation and no status line (the notice, the settings file's, the one for missing live updates)", async () => {
+  const { view, cx } = await liveChat();
+  await polled({ view, cx, host: globalThis.__chatHost }, LIVE_ANSWER.served.writing);
+  const rows = drawnRows(listOf(view.render()));
+  assert.deepEqual(rows.flatMap(bordered), []);
+  for (const id of ["a2", "thinking-1", "answer-1"]) assert.deepEqual(findAll(drawnRow(view, id), (e) => e.with.bg), [], id);
+  const loaded = await loadedChat({ settingsText: '{"x":' });
+  const tree = loaded.view.render();
+  for (const id of ["campfire-no-live", "campfire-settings"]) assert.deepEqual(bordered(byId(tree, id)).filter((e) => !isDot(e)), [], id);
+  const empty = await openChat();
+  await empty.host.answer(ok('{"rows":[]}'));
+  assert.deepEqual(bordered(byId(empty.view.render(), "campfire-notice")).filter((e) => !isDot(e)), [], "the notice");
+  const open = await liveChat({}, APPROVALS.open);
+  const bottom = byId(open.view.render(), "campfire-bottom");
+  assert.equal(bottom.with.border_t, undefined);
+  assert.deepEqual([approvalBox(open.view).with.border, byId(bottom, "campfire-field").with.border], [[1], [1]]);
+  assert.deepEqual(byId(bottom, "campfire-approval-command").with.bg, [DARK.canvas]);
+});
+
+test("colour means state: a running thinking's dot is in working, the working line in working's text; an approval's stripe and name in blocked; the selected answer on selected, framed in the accent; a finished thinking is grey", async () => {
+  const live = await liveChat();
+  const { view } = live;
+  const CAT = catppuccinTheme();
+  const dotIn = (el) => find(el, isDot);
+  const nameIn = (row, name) => find(row, (e) => e.kids.includes(name)).with.text_color;
+  assert.deepEqual(dotIn(drawnRow(view, "thinking-1")).with.bg, [DARK.working]);
+  assert.deepEqual(nameIn(drawnRow(view, "thinking-1"), chat.THINKING_NOW), [DARK.foreground], "a running thinking's name is lit");
+  assert.deepEqual(nameIn(drawnRow(view, chat.WORKING_ID), chat.WORKING), [DARK["copper-orange-text"]]);
+  live.host.colors = CAT;
+  assert.deepEqual(nameIn(drawnRow(view, chat.WORKING_ID), chat.WORKING), [CAT.working]);
+  live.host.colors = DARK;
+  await polled(live, LIVE_ANSWER.served.writing);
+  await live.cx.fire();
+  const done = drawnRow(view, "thinking-1");
+  assert.deepEqual([dotIn(done), find(done, (e) => e.kids.includes("▸")).with.text_color], [null, [DARK.dim]]);
+  assert.deepEqual(nameIn(done, chat.THOUGHT), [DARK.muted], "a finished thinking's name is not");
+  const textless = await liveChat({}, TEXTLESS_THINKING.served.writing);
+  assert.deepEqual(dotIn(drawnRow(textless.view, "thinking-1")).with.bg, [DARK.dim]);
+  const open = await liveChat({}, APPROVALS.open);
+  const box = approvalBox(open.view);
+  const label = (el) => find(byId(el, "campfire-approval-head"), (e) => e.kids.includes(chat.APPROVAL_TEXT.label)).with.text_color;
+  assert.deepEqual([box.with.bg, stripeIn(box).with.bg, label(box)], [[DARK["copper-neutral-4"]], [DARK.blocked], [DARK["copper-red-text"]]]);
+  const [picked, other] = ["once", "always"].map((c) => byId(box, `campfire-approval-${c}`));
+  assert.deepEqual([picked.with.bg, picked.with.border_color], [[DARK.selected], [`${DARK.accent.slice(0, 7)}80`]]);
+  assert.deepEqual([other.with.bg, other.with.border_color], [undefined, [DARK["copper-neutral-4"]]]);
+  assert.deepEqual([picked, other].map((a) => find(a, (e) => e.kids.includes(a === picked ? "1" : "2")).with.border_color), [[DARK.accent], [DARK.border]]);
+  open.host.colors = CAT;
+  const plain = approvalBox(open.view);
+  assert.deepEqual([plain.with.bg, stripeIn(plain).with.bg, label(plain)], [[CAT.raised], [CAT.blocked], [CAT.blocked]]);
+  assert.deepEqual(byId(plain, "campfire-approval-once").with.border_color, [`${CAT.accent.slice(0, 7)}80`]);
+});
+
+test("a copper theme that lacks any copper color copperColors asks for, even one the chat never draws, draws in the theme's own colors", async () => {
+  const partial = { ...DARK };
+  delete partial["copper-violet-text"];
+  const live = await liveChat();
+  live.host.colors = partial;
+  assert.deepEqual(find(drawnRow(live.view, chat.WORKING_ID), (e) => e.kids.includes(chat.WORKING)).with.text_color, [DARK.working]);
+  const open = await liveChat({}, APPROVALS.open);
+  open.host.colors = partial;
+  const box = approvalBox(open.view);
+  assert.deepEqual([box.with.bg, find(byId(box, "campfire-approval-head"), (e) => e.kids.includes(chat.APPROVAL_TEXT.label)).with.text_color], [[DARK.raised], [DARK.blocked]]);
+  const filled = await loadedChat({ settingsText: '{"bubbleLook":"fill"}' });
+  filled.host.colors = partial;
+  const tinted = bubbleIn(drawnRow(filled.view, "u1")).with.bg[0];
+  const [own, ground] = [rgbOf(DARK.ansi4), rgbOf(DARK.surface)];
+  assert.notEqual(tinted, DARK["copper-blue-4"]);
+  assert.ok(rgbOf(tinted).every((c, i) => c >= Math.min(own[i], ground[i]) && c <= Math.max(own[i], ground[i])), "blue's tint over the surface");
+});
+
+test("only what runs moves: the dot of a running thinking and the square that stops pulse by opacity, the fire burns; a finished thinking, a queued message, the field and the status lines stand still", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.queued);
+  const { view } = live;
+  const moving = (tree) => {
+    const measured = new Set(findAll(byId(tree, "campfire-measure"), () => true));
+    return [tree, ...drawnRows(listOf(tree))].flatMap((el) => findAll(el, (e) => e.with.loop && !measured.has(e)));
+  };
+  const now = moving(view.render());
+  assert.deepEqual(now.map((e) => [e.with.loop, e.with.bg]), [[["opacity", chat.PULSE], [DARK.working]], [["opacity", chat.PULSE], [DARK.working]]]);
+  assert.ok(find(byId(view.render(), "campfire-stop"), (e) => e.with.loop), "the square that stops");
+  assert.ok(find(drawnRow(view, "thinking-1"), (e) => e.with.loop), "the running thinking's dot");
+  assert.ok(find(drawnRow(view, chat.WORKING_ID), (e) => e.kind === "image"), "the fire");
+  await polled(live, SENT_MESSAGES.served.stopped);
+  assert.deepEqual(moving(view.render()), []);
+  const loaded = await loadedChat();
+  assert.deepEqual(moving(loaded.view.render()), []);
+});
+
+test("thinking, a queued message and the status texts draw as one line: a mark, a name, a detail that shortens and a measure at the right", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.queued);
+  const { view } = live;
+  const parts = (line) => line.kids;
+  const [mark, name, detail, measure] = parts(byId(view.render(), `campfire-message-${WAITING_MESSAGE.id}`));
+  assert.deepEqual([mark.with.w, isDot(mark.kids[0]), mark.kids[0].with.border, mark.kids[0].with.bg], [[chat.MARK_WIDTH], true, [1.5], undefined], "a ring: it waits");
+  assert.deepEqual([textOf(name), name.with.text_color], [chat.FIELD_TEXT.queued, [DARK.foreground]]);
+  assert.deepEqual([textOf(detail), detail.with.truncate, detail.with.flex_1], [WAITING_MESSAGE.text.split("\n")[0], [], []]);
+  assert.deepEqual([measure.with.ml_auto, measure.kids.map((k) => k.with.id[0])], [[], ["send", "take-back", "discard"].map((a) => `campfire-message-${WAITING_MESSAGE.id}-${a}`)]);
+  await polled(live, LIVE_ANSWER.served.writing);
+  await live.cx.fire();
+  const thought = find(drawnRow(view, "thinking-1"), (e) => e.kids.length === 3 && e.kids[0].with.w?.[0] === chat.MARK_WIDTH);
+  assert.deepEqual(thought.kids.map(textOf), ["▸", chat.THOUGHT, "3 s"]);
+  const empty = await openChat();
+  await empty.host.answer(ok('{"rows":[]}'));
+  const [ring, said] = find(byId(empty.view.render(), "campfire-notice"), (e) => e.kids[0]?.with?.w?.[0] === chat.MARK_WIDTH).kids;
+  assert.deepEqual([ring.kids[0].with.border, textOf(said)], [[1.5], chat.NOTICES.empty]);
+  const failed = await openChat();
+  await failed.host.answer(new Error("connection refused"));
+  const [cross] = find(byId(failed.view.render(), "campfire-notice"), (e) => e.kids[0]?.with?.w?.[0] === chat.MARK_WIDTH).kids;
+  assert.deepEqual(cross.kids[0].with.bg, [DARK.blocked]);
+  const unreadable = await openChat();
+  await unreadable.host.answer(ok(JSON.stringify({ rows: [{ id: 4, kind: "user", text: "kaputt" }] })));
+  const dropped = byId(unreadable.view.render(), "campfire-notice");
+  assert.deepEqual([textOf(dropped), find(dropped, isDot).with.bg], [chat.NOTICES.dropped(1), [DARK.blocked]]);
+  const lines = (await loadedChat({ settingsText: '{"x":' })).view.render();
+  assert.deepEqual(find(byId(lines, "campfire-settings"), isDot).with.bg, [DARK.blocked], "a problem of the settings file");
+  assert.deepEqual([find(byId(lines, "campfire-no-live"), isDot).with.border, find(byId(lines, "campfire-no-live"), isDot).with.bg], [[1.5], undefined], "no live updates: a ring");
+});
+
+test("an answer's text stands in a column up to COLUMN wide, at its size and line height; a message of the person's after another row starts an exchange, TURN_GAP below it", async () => {
+  const { view } = await loadedChat();
+  const rows = SAVED_CONVERSATION.conversation.rows;
+  assert.equal(chat.COLUMN, 680);
+  for (const row of rows) {
+    const drawn = drawnRow(view, row.id);
+    assert.deepEqual(drawn.kids[0].with.max_w, [chat.COLUMN], row.id);
+    const turn = row.kind === "user" && rows.indexOf(row) > 0 && rows[rows.indexOf(row) - 1].kind !== "user";
+    assert.deepEqual(drawn.with.pt, turn ? [chat.TURN_GAP - chat.ROW_GAP / 2] : undefined, row.id);
+  }
+  assert.deepEqual(rows.filter((r, i) => r.kind === "user" && i > 0 && rows[i - 1].kind !== "user").map((r) => r.id), ["c1", "k1", "k4", "b1"]);
+});
+
+test('the text field has a border, in the theme\'s input color while it has the keyboard, with the arrow that sends or the square that stops inside it; while an approval is open its text is dimmed and the square is not', async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const field = () => byId(view.render(), "campfire-field");
+  assert.deepEqual([field().with.border, field().with.border_color, field().with.bg], [[1], [DARK.border], [DARK.surface]]);
+  host.field.focus();
+  assert.deepEqual(field().with.border_color, [DARK.input]);
+  host.field.loseFocus(cx);
+  assert.deepEqual(field().with.border_color, [DARK.border]);
+  const send = byId(field(), "campfire-send");
+  assert.deepEqual([send.with.bg, find(send, (e) => e.kind === "path").paint], [[DARK.foreground], DARK.surface]);
+  const busy = await liveChat({}, SENT_MESSAGES.served.queued);
+  assert.deepEqual(byId(byId(busy.view.render(), "campfire-field"), "campfire-stop").with.bg, [DARK.raised]);
+  const open = await liveChat({}, APPROVALS.open);
+  const locked = byId(open.view.render(), "campfire-field");
+  assert.deepEqual([find(locked, (e) => e.kind === "textarea").with.opacity, locked.with.opacity], [[chat.LOCKED_OPACITY], undefined]);
+  assert.equal(find(byId(locked, "campfire-stop"), (e) => e.with.opacity), null);
+});
+
+// The segments a path draws, each from the point before it.
+function segmentsOf({ commands }) {
+  const segments = [];
+  let at = null;
+  for (const [name, ...args] of commands) {
+    if (name === "close") continue;
+    const to = args.slice(-2);
+    if (name !== "move_to") segments.push([at, to, name, args]);
+    at = to;
+  }
+  return segments;
+}
+// The centre of an SVG arc_to (rotation 0) from `from`, as SVG's implementation notes find it.
+function arcCentre([x1, y1], [rx, , , large, sweep, x2, y2]) {
+  const [hx, hy] = [(x1 - x2) / 2, (y1 - y2) / 2];
+  const k = (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, (rx ** 4 - rx ** 2 * (hx ** 2 + hy ** 2)) / (rx ** 2 * (hx ** 2 + hy ** 2))));
+  return [k * hy + (x1 + x2) / 2, -k * hx + (y1 + y2) / 2];
+}
+
+test("the text field is one line with its control beside the text inside its frame, at the bottom right as the text grows: an arrow pointing up in the solid look sends, dimmed and taking no click while the field holds no text", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const field = () => byId(view.render(), "campfire-field");
+  const send = () => byId(field(), "campfire-send");
+  assert.equal(field().kind, "h_flex");
+  assert.ok(field().styles.includes("items_end"), "the control stays at the bottom as the text grows");
+  assert.deepEqual([field().kids.length, field().kids.at(-1).with.id, find(field().kids[0], (e) => e.kind === "textarea") !== null], [2, ["campfire-send"], true]);
+  assert.deepEqual([send().with.w, send().with.h, send().with.rounded, send().with.bg], [[26], [26], [6], [DARK.foreground]]);
+  assert.equal(textOf(send()), "");
+  assert.deepEqual(send().with.accessibility_label, [chat.FIELD_TEXT.send]);
+  const arrow = find(send(), (e) => e.kind === "path");
+  assert.deepEqual([arrow.path.fill, arrow.paint, arrow.with.w, arrow.with.h], [false, DARK.surface, [chat.ARROW], [chat.ARROW]]);
+  const segments = segmentsOf(arrow.path);
+  const tip = segments.flatMap(([a, b]) => [a, b]).reduce((top, p) => (p[1] < top[1] ? p : top));
+  assert.equal(tip[0], chat.ARROW / 2, "the tip in the middle, at the top");
+  assert.ok(segments.some(([a, b]) => a[0] === tip[0] && b[0] === tip[0] && Math.max(a[1], b[1]) - tip[1] > chat.ARROW / 2), "a shaft down from the tip");
+  const head = segments.filter(([a, b]) => a[0] !== b[0]).map(([a, b]) => (a[1] > b[1] ? a : b));
+  assert.equal(head.length, 2);
+  assert.ok(head.every((p) => p[1] > tip[1]) && head[0][1] === head[1][1] && head[0][0] + head[1][0] === 2 * tip[0], "two arms down from the tip, one to each side");
+  for (const text of ["", "  \n "]) {
+    host.field.type(text, cx);
+    assert.deepEqual([send().with.opacity, send().with.on_click], [[0.3], undefined], JSON.stringify(text));
+    act(view, cx, chat.FIELD_ACTIONS.send);
+    await settle();
+    assert.deepEqual(posted(host), [], "Enter in an empty field sends nothing");
+  }
+  host.field.type(SENT_MESSAGE.text, cx);
+  assert.equal(send().with.opacity, undefined);
+  click(view, cx, "campfire-send");
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text]), [["/send", SENT_MESSAGE.text]]);
+  const height = send().with.h[0] + 2 * (field().with.py[0] + field().with.border[0]);
+  const open = await liveChat({}, APPROVALS.open);
+  const locked = byId(open.view.render(), "campfire-field");
+  assert.deepEqual([byId(locked, "campfire-send"), locked.with.min_h], [null, [height]], "locked, the field draws no arrow and keeps its height");
+});
+
+test("while an answer runs, the field's control is a square in the working colour that pulses, in the plain look, in place of the word", async () => {
+  const { view } = await liveChat({}, SENT_MESSAGES.served.queued);
+  const stop = byId(byId(view.render(), "campfire-field"), "campfire-stop");
+  assert.deepEqual([stop.with.w, stop.with.h, stop.with.rounded, stop.with.bg, textOf(stop)], [[26], [26], [6], [DARK.raised], ""]);
+  assert.deepEqual(stop.with.accessibility_label, [chat.FIELD_TEXT.stop]);
+  const square = stop.kids[0];
+  assert.deepEqual([square.with.w, square.with.h, square.with.rounded, square.with.bg, square.with.loop], [[chat.STOP_SQUARE], [chat.STOP_SQUARE], [2], [DARK.working], ["opacity", chat.PULSE]]);
+});
+
+test("an approval's stripe follows the card's rounded corners: its two ends are drawn inside the corners' curve, its middle between them", async () => {
+  const { view } = await liveChat({}, APPROVALS.open);
+  const box = approvalBox(view);
+  const radius = box.with.rounded[0] - box.with.border[0];
+  const parts = box.kids.filter((e) => e.with?.absolute && e.with.w?.[0] === chat.STRIPE);
+  const ends = parts.filter((e) => e.kind === "path");
+  const middle = parts.filter((e) => e.kind !== "path");
+  assert.deepEqual([ends.length, middle.length], [2, 1]);
+  assert.deepEqual([middle[0].with.top, middle[0].with.bottom, middle[0].with.left, middle[0].with.right, middle[0].with.bg], [[radius], [radius], [0], undefined, [DARK.blocked]]);
+  for (const [end, centre] of [[ends.find((e) => e.with.top), [radius, radius]], [ends.find((e) => e.with.bottom), [radius, 0]]]) {
+    assert.deepEqual([end.with.left, end.with.right, end.with.h, end.path.fill, end.paint], [[0], undefined, [radius], true, DARK.blocked]);
+    const segments = segmentsOf(end.path);
+    const inside = ([x, y]) => x >= 0 && x <= chat.STRIPE && y >= 0 && y <= radius && (x - centre[0]) ** 2 + (y - centre[1]) ** 2 <= radius ** 2 + 1e-6;
+    assert.ok(segments.every(([a, b]) => inside(a) && inside(b)), "every point inside the corner's curve");
+    const arcs = segments.filter(([, , name]) => name === "arc_to");
+    assert.equal(arcs.length, 1);
+    const [[from, , , args]] = arcs;
+    assert.deepEqual([args[0], args[1]], [radius, radius]);
+    assert.deepEqual(arcCentre(from, args).map((n) => Math.round(n * 1000) / 1000), centre, "the end's edge is the corner's own curve");
+  }
+});
+
+test("a bubble's stripe has the shape of an inset shadow on the rounded bubble: its ends run into the corners and thin there, between the corner's curve and that curve moved in by the stripe's width, at the left or with \"bubbleSide\": \"right\" at the right", async () => {
+  const [s, round] = [chat.STRIPE, (p) => p.map((n) => Math.round(n * 1000) / 1000)];
+  for (const bubbleSide of ["left", "right"]) {
+    const { view } = await loadedChat({ settingsText: JSON.stringify({ bubbleSide }) });
+    const bubble = bubbleIn(drawnRow(view, "u1"));
+    const r = bubble.with.rounded[0];
+    const other = bubbleSide === "left" ? "right" : "left";
+    const x = (n) => (bubbleSide === "left" ? n : r + s - n);
+    const middle = bubble.kids.filter((e) => e.with?.absolute && e.kind !== "path");
+    assert.deepEqual(middle.map((e) => [e.with.w, e.with.top, e.with.bottom, e.with[bubbleSide], e.with[other], e.with.bg]), [[[s], [r], [r], [0], undefined, [DARK["copper-blue"]]]], bubbleSide);
+    const ends = bubble.kids.filter((e) => e.with?.absolute && e.kind === "path");
+    // [from, to, the arc's centre or the line] for each segment of an end, the bottom end in its own box r high.
+    const expected = {
+      top: [[[r, 0], [0, r], [r, r]], [[0, r], [s, r], "line_to"], [[s, r], [r + s, 0], [r + s, r]]],
+      bottom: [[[0, 0], [r, r], [r, 0]], [[r, r], [r + s, r], "line_to"], [[r + s, r], [s, 0], [r + s, 0]]],
+    };
+    for (const at of ["top", "bottom"]) {
+      const end = ends.find((e) => e.with[at]);
+      assert.deepEqual([end.with[at], end.with[bubbleSide], end.with[other], end.with.w, end.with.h, end.path.fill, end.paint], [[0], [0], undefined, [r + s], [r], true, DARK["copper-blue"]], `${bubbleSide} ${at}`);
+      const drawn = segmentsOf(end.path).map(([from, to, name, args]) => [round(from), round(to), name === "arc_to" ? (assert.deepEqual(args.slice(0, 3), [r, r, 0]), round(arcCentre(from, args))) : name]);
+      const mirrored = expected[at].map(([from, to, how]) => [[x(from[0]), from[1]], [x(to[0]), to[1]], Array.isArray(how) ? [x(how[0]), how[1]] : how]);
+      assert.deepEqual(drawn, mirrored, `${bubbleSide} ${at}`);
+    }
+    assert.equal(ends.length, 2, bubbleSide);
+  }
+});
+
+test('an approval is a card: its head names it "Anfrage", its tool and its place among several; its command stands in the terminal font; each answer shows its number as a key', async () => {
+  const { view, host } = await liveChat({}, APPROVALS.open);
+  host.settings = () => ({ zoom: 1, font_family: MONO });
+  const box = approvalBox(view);
+  assert.deepEqual(byId(box, "campfire-approval-head").kids.map(textOf), [chat.APPROVAL_TEXT.label, "Bash", "1 von 2"]);
+  assert.deepEqual(byId(box, "campfire-approval-command").with.font_family, [MONO]);
+  assert.deepEqual(["once", "always", "reject"].map((c) => byId(box, `campfire-approval-${c}`).kids.map(textOf)), [
+    ["1", "Ja"],
+    ["2", `Ja, und ${APPROVALS.command.served.rule}`],
+    ["3", "Nein"],
+  ]);
+});
+
+test("a filled bubble, an approval, a queued message and the text field draw in the theme's colors too: copper-dark, catppuccin-mocha, copper-light", async () => {
+  const views = [
+    await loadedChat({ settingsText: '{"bubbleLook":"fill","bubbleTone":"teal"}' }),
+    await liveChat({}, APPROVALS.open),
+    await liveChat({}, SENT_MESSAGES.served.queued),
+  ];
+  for (const [name, colors] of [["copper-dark", copperTheme("dark")], ["catppuccin-mocha", catppuccinTheme()], ["copper-light", copperTheme("light")]]) {
+    for (const { view, host } of views) {
+      globalThis.__chatHost = host;
+      host.colors = colors;
+      const tree = view.render();
+      const used = [tree, ...drawnRows(listOf(tree) ?? { render: () => [], count: 0 })].flatMap((el) => findAll(el, () => true))
+        .flatMap((e) => [...["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]), ...(e.kind === "path" ? [e.paint] : [])]);
+      const allowed = themeColors(colors, name.startsWith("copper"));
+      assert.deepEqual(used.filter((c) => !allowed.has(c)), [], name);
+      assert.ok(used.every((c) => /^#[0-9a-f]{6,8}$/.test(c)), name);
+    }
+  }
+});
+
+test("the field's and an approval's problems draw as the line too: a blocked dot for what failed or needs the person, a ring for the Ctrl+X hint; the reason of a message not sent wraps, so it stays readable and its actions in reach", async () => {
+  const markOf = (el) => find(el, isDot).with;
+  const loaded = await loadedChat();
+  loaded.host.field.type(SENT_MESSAGE.text, loaded.cx);
+  act(loaded.view, loaded.cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  assert.deepEqual(markOf(byId(loaded.view.render(), "campfire-field-problem")).bg, [DARK.blocked], "campfire-field-problem");
+  const unbound = await liveChat({ cx: { bindKeys: (bindings) => bindings.length - 1 } }, SENT_MESSAGES.served.stopped);
+  assert.deepEqual(markOf(byId(unbound.view.render(), "campfire-field-keys")).bg, [DARK.blocked], "campfire-field-keys");
+  const live = await liveChat();
+  await polled(live, { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, unstopped: "campfire-claude kennt die laufende Antwort nicht" } });
+  assert.deepEqual(markOf(byId(live.view.render(), "campfire-field-unstopped")).bg, [DARK.blocked], "campfire-field-unstopped");
+  await polled(live, LIVE_ANSWER.served.thinking);
+  live.host.field.type(WAITING_MESSAGE.text, live.cx);
+  act(live.view, live.cx, chat.FIELD_ACTIONS.queueNext);
+  await settle();
+  assert.deepEqual([markOf(armedLine(live.view)).border, markOf(armedLine(live.view)).bg], [[1.5], undefined], "campfire-field-armed");
+  const asked = await liveChat({}, openWith([COMMAND.served]));
+  approvalKey(asked.view, asked.cx, "1");
+  await settle();
+  await answerAt(asked.host, "/reply", { status: 409, body: JSON.stringify({ error: "die Anfrage ist nicht mehr offen" }) });
+  assert.deepEqual(markOf(byId(asked.view.render(), "campfire-approval-problem")).bg, [DARK.blocked], "campfire-approval-problem");
+  const unsent = await liveChat({}, SENT_MESSAGES.served.stopped);
+  unsent.host.field.type(SENT_MESSAGE.text, unsent.cx);
+  act(unsent.view, unsent.cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(unsent.host);
+  await unsent.host.answer({ status: 409, body: JSON.stringify({ error: "der Helper-Prozess ist beschäftigt" }) });
+  const [, name] = byId(unsent.view.render(), `campfire-message-${id}`).kids;
+  assert.deepEqual([textOf(name), name.with.flex_shrink, name.with.min_w, name.with.flex_none], ["Nicht gesendet: der Helper-Prozess ist beschäftigt", [1], [0], undefined]);
+  const [, waits] = byId((await liveChat({}, SENT_MESSAGES.served.queued)).view.render(), `campfire-message-${WAITING_MESSAGE.id}`).kids;
+  assert.deepEqual([textOf(waits), waits.with.flex_none], [chat.FIELD_TEXT.queued, []], "a waiting one's short name keeps its width");
+});
+
+test('"Schon an Claude Code gesendet." only tells what happened and asks nothing: its line takes the ring, not the blocked dot', async () => {
+  const live = await liveChat();
+  const { view, cx, host } = live;
+  await polled(live, SENT_MESSAGES.served.queued);
+  click(view, cx, `campfire-message-${WAITING_MESSAGE.id}-take-back`);
+  await settle();
+  await answerAt(host, "/take-back", ok(JSON.stringify({ went: true })));
+  const line = byId(view.render(), "campfire-field-problem");
+  const mark = find(line, isDot).with;
+  assert.deepEqual([textOf(line), mark.border, mark.bg], [chat.FIELD_TEXT.went, [1.5], undefined]);
+});
+
+test("an approval's other fields stand on canvas like its command, in the terminal font, each under its name on the card", async () => {
+  const { view, host } = await liveChat({}, openWith([REPLACE.served]));
+  host.settings = () => ({ zoom: 1, font_family: MONO });
+  const box = approvalBox(view);
+  const command = byId(box, "campfire-approval-command").with;
+  assert.ok(REPLACE.served.fields.length > 0);
+  REPLACE.served.fields.forEach((_, i) => {
+    const [name, text] = byId(box, `campfire-approval-field-${i}`).kids;
+    assert.deepEqual([name.with.bg, name.with.font_family], [undefined, undefined], `field ${i}'s name`);
+    assert.deepEqual([text.with.bg, text.with.font_family, text.with.text_size, text.with.rounded], [[DARK.canvas], [MONO], command.text_size, command.rounded], `field ${i}'s text`);
+  });
+});
+
+test("a sent message that starts an exchange keeps its measured height when the saved row takes its place", async () => {
+  const live = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const { view, cx, host } = live;
+  resized(view.render(), { width: 500, height: 800 }, cx);
+  measureAll(view, cx, () => 40);
+  host.field.type(SENT_MESSAGE.text, cx);
+  act(view, cx, chat.FIELD_ACTIONS.send);
+  await settle();
+  const id = lastSentId(host);
+  assert.match(measuring(view.render()).find((el) => rowIdOf(el) === id).with.id[0], /:turn:/, "it starts an exchange");
+  measureAll(view, cx, (el) => (rowIdOf(el) === id ? 70 : 40));
+  await host.answer(ok("{}"));
+  await host.answer(ok(JSON.stringify(withId(SENT_MESSAGES.served.sent, SENT_MESSAGE.id, id))));
+  await polled(live, SENT_MESSAGES.served.sentSaved, false);
+  const tree = view.render();
+  const list = listOf(tree);
+  const at = [...Array(list.count).keys()].find((i) => list.getKey(i) === "u4");
+  assert.deepEqual([measuring(tree).map(rowIdOf).includes("u4"), list.sizes[at]], [false, 70 + chat.ROW_GAP]);
+});
+
+test("a row is measured anew when what its measure key carries changes: a bubble's look, and whether a message starts an exchange", async () => {
+  const { view, cx, host } = await loadedChat();
+  resized(view.render(), { width: 500, height: 800 }, cx);
+  measureAll(view, cx, heightOf);
+  host.settingsText = '{"bubbleLook":"fill"}';
+  await cx.tick();
+  const users = SAVED_CONVERSATION.conversation.rows.filter((r) => r.kind === "user").map((r) => r.id);
+  assert.deepEqual(measuring(view.render()).map(rowIdOf), users);
+  const turned = await openChat();
+  await turned.host.answer(ok(JSON.stringify({ rows: [{ id: "q1", kind: "user", text: "Erst?" }, { id: "t1", kind: "thinking", text: "Hm.", ms: 2000 }, { id: "q2", kind: "user", text: "Dann?" }] })));
+  resized(turned.view.render(), { width: 500, height: 800 }, turned.cx);
+  measureAll(turned.view, turned.cx, () => 40);
+  turned.host.settingsText = '{"thinking":"hidden"}';
+  await turned.cx.tick();
+  assert.deepEqual(measuring(turned.view.render()).map(rowIdOf), ["q2"], "now right after another message of the person's, it starts no exchange");
 });

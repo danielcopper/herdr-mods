@@ -233,9 +233,10 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { appHome, checking, exec, focused, home, layout, nextCommand, notify, panes, props, readTextFile, run, settings, spaces, terminals, theme, writeTextFile } from "herdr";
+import { appHome, checking, exec, focused, home, layout, nextCommand, notify, panes, props, readTextFile, run, spaces, terminals, theme, writeTextFile } from "herdr";
 import { boardLog, cardType, errorText, itemKey, itemLabel, lineKey, parentLabel, report, sameItem } from "./shared.js";
 import { andJoined, firstLine } from "../../lib/text.js";
+import { monoFont } from "../../lib/fonts.js";
 import { hidePath, nameKeyAt, readConfig, startSettings } from "./config.js";
 import { CHANGED_MEANWHILE, FILE_GONE, FORM_HEADER_FILE, sameAtPaths, settingsAfter, settingsFileIn, staleRefusal, valueAt } from "./settings.js";
 import { hiddenColumns, hiddenKey, isDue, overruledHidden, pendingMoves, sameNames, storedHiddenMoves, withHidden } from "./kinds/board.js";
@@ -293,6 +294,8 @@ export * from "../../lib/text.js";
 export * from "../../lib/machine.js";
 export * from "../../lib/enter.js";
 export * from "../../lib/button.js";
+export * from "../../lib/colors.js";
+export * from "../../lib/fonts.js";
 export * from "../../lib/spans.js";
 export * from "./scroll.js";
 export * from "./sources/github.js";
@@ -2207,7 +2210,7 @@ export default class Board extends View {
     this.watchShown(cx);
     this.followFocus(cx);
     const t = theme();
-    const mono = settings().font_family ?? "JetBrains Mono";
+    const mono = monoFont();
     const view = this.view();
     if (view) this.keepLine(view);
     const st = view ? this.state(view.id) : null;

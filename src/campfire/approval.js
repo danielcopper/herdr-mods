@@ -1,9 +1,10 @@
 import { div } from "gpui-kit";
-import { Scrollbar, v_flex } from "gpui-base";
+import { Scrollbar, h_flex, v_flex } from "gpui-base";
 import { APPROVAL_CHOICES, NO_CAPABILITIES, VERBS } from "./conversation.js";
-import { button } from "../../lib/button.js";
+import { STRIPE, blockedText, cardGround, cutStripe, pickedLine, statusLine } from "./look.js";
 
 export const APPROVAL_TEXT = {
+  label: "Anfrage",
   question: "Möchtest du fortfahren?",
   [APPROVAL_CHOICES.once]: () => "Ja",
   [APPROVAL_CHOICES.always]: (rule) => `Ja, und ${rule}`,
@@ -15,6 +16,7 @@ export const APPROVAL_TEXT = {
 // A key meant for the field, or for the request before, must not answer the one that just came.
 export const APPROVAL_ARM_MS = 500;
 export const APPROVAL_INPUT_HEIGHT = 240;
+export const CARD_RADIUS = 10;
 const MOVES = { up: -1, down: 1, k: -1, j: 1 };
 const CONTROL_MOVES = { p: -1, n: 1, k: -1, j: 1 };
 
@@ -107,27 +109,45 @@ export class Approvals {
     return /^[1-9]$/.test(key) ? choices[Number(key) - 1] : undefined;
   }
 
-  draw(t) {
-    const problem = this.problem ? [div().id("campfire-approval-problem").text_size(12).text_color(t.muted).child(this.problem)] : [];
+  answer({ t, mono }, ground, approval, choice, i) {
+    const picked = i === this.selected;
+    return h_flex().id(`campfire-approval-${choice}`).w_full().gap(10).items_start().px(8).py(5).rounded(6).border(1).cursor_pointer()
+      .border_color(picked ? pickedLine(t) : ground).when(picked, (el) => el.bg(t.selected))
+      .on_click((_e, cx) => this.choose(choice, cx))
+      .child(h_flex().flex_none().min_w(18).h(18).mt(1).px(4).items_center().justify_center().rounded(4).border(1)
+        .border_color(picked ? t.accent : t.border).bg(t.surface).font_family(mono).text_size(11).text_color(picked ? t.foreground : t.muted).child(String(i + 1)))
+      .child(div().flex_1().min_w(0).text_size(13).line_height("20px").text_color(t.foreground).child(APPROVAL_TEXT[choice](approval.rule)));
+  }
+
+  draw(look) {
+    const { t, mono } = look;
+    const problem = this.problem ? [statusLine(look, { id: "campfire-approval-problem", text: this.problem })] : [];
     const approval = this.current();
     if (!approval) return problem;
     const count = this.open().length;
-    const head = [approval.tool, approval.agent && APPROVAL_TEXT.from(approval.agent), count > 1 && APPROVAL_TEXT.place(1, count)].filter(Boolean).join(" · ");
+    const ground = cardGround(t);
+    const asker = [approval.tool, approval.agent && APPROVAL_TEXT.from(approval.agent)].filter(Boolean).join(" · ");
     const inputId = `campfire-approval-input-${approval.id}`;
+    const verbatim = (text) => div().flex_none().w_full().px(12).pt(9).pb(10).rounded(8).bg(t.canvas)
+      .font_family(mono).text_size(12.5).line_height("20px").text_color(t.foreground).child(text);
     // Not overflow_y_scrollbar: herdr wraps that area in a frame that takes max_h, and the area inside grows with its text.
-    const input = v_flex().id(inputId).w_full().gap(6).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scroll()
-      .child(div().id("campfire-approval-command").flex_none().text_size(13).text_color(t.foreground).child(approval.command))
-      .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").flex_none().text_size(12.5).text_color(t.muted).child(approval.description)))
+    const input = v_flex().id(inputId).w_full().gap(9).max_h(APPROVAL_INPUT_HEIGHT).overflow_y_scroll()
+      .child(verbatim(approval.command).id("campfire-approval-command"))
+      .when(Boolean(approval.description), (el) => el.child(div().id("campfire-approval-description").flex_none().text_size(13).line_height("19px").text_color(t.muted).child(approval.description)))
       .children((approval.fields ?? []).map(({ name, text }, i) => v_flex().id(`campfire-approval-field-${i}`).flex_none().gap(2)
         .child(div().text_size(11.5).text_color(t.muted).child(name))
-        .child(div().text_size(12.5).text_color(t.foreground).child(text))));
-    const box = v_flex().id("campfire-approval").w_full().gap(6).px(12).py(10).rounded(10).border(1).border_color(t.accent).bg(t.raised)
+        .child(verbatim(text))));
+    const head = h_flex().id("campfire-approval-head").w_full().gap(10).items_center()
+      .child(div().flex_none().text_size(11).font_semibold().text_color(blockedText(t)).child(APPROVAL_TEXT.label))
+      .child(div().flex_1().min_w(0).font_family(mono).text_size(11.5).text_color(t.muted).child(asker))
+      .when(count > 1, (el) => el.child(div().flex_none().font_family(mono).text_size(11.5).text_color(t.dim).child(APPROVAL_TEXT.place(1, count))));
+    const box = v_flex().id("campfire-approval").relative().overflow_hidden().w_full().gap(9).pl(14 + STRIPE + 1).pr(14).pt(13).pb(12).rounded(CARD_RADIUS).border(1).border_color(t.border).bg(ground)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
-      .child(div().id("campfire-approval-head").text_size(12).text_color(t.muted).child(head))
+      .children(cutStripe(t.blocked, CARD_RADIUS - 1))
+      .child(head)
       .child(div().relative().w_full().child(input).child(Scrollbar.vertical(inputId).absolute().inset_0()))
-      .child(div().id("campfire-approval-question").text_size(12.5).text_color(t.foreground).child(APPROVAL_TEXT.question))
-      .child(v_flex().gap(4).items_start().children(approval.choices.map((choice, i) =>
-        button(t, `campfire-approval-${choice}`, `${i + 1}. ${APPROVAL_TEXT[choice](approval.rule)}`, i === this.selected, (cx) => this.choose(choice, cx)))));
+      .child(div().id("campfire-approval-question").text_size(14).font_medium().line_height("21px").text_color(t.foreground).child(APPROVAL_TEXT.question))
+      .child(v_flex().w_full().gap(2).children(approval.choices.map((choice, i) => this.answer(look, ground, approval, choice, i))));
     return [...problem, box];
   }
 }

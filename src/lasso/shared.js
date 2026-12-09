@@ -3,6 +3,7 @@
 // item's key, type and order, and labels for times.
 
 import { firstLine } from "../../lib/text.js";
+import { COPPER_HUES } from "../../lib/colors.js";
 
 export const MOD = "lasso";
 
@@ -133,11 +134,6 @@ export const otherLook = (state) => ({ state: String(state ?? "?").toLowerCase()
 export const DRAFT_REVIEW = "Entwurf";
 
 export const NOTIFIED = "ungelesen";
-
-// copper's hues by its names, each as the theme name the board draws it in
-// (ui/tones.js takes those to copper's colors and says who takes orange's
-// ansi11).
-export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", violet: "ansi5", teal: "ansi6", orange: "ansi11" };
 
 // The tones a PR list's section may take (the settings file, a section's
 // "tone"): copper's hues but orange, the mark's (ui/tones.js, markColor);

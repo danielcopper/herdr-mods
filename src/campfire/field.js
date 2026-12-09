@@ -3,10 +3,16 @@ import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { Stopper } from "./stopper.js";
-import { button } from "../../lib/button.js";
+import { LINE_SIZE, arrowUp, dot, drawLine, statusLine, stopSquare } from "./look.js";
+import { ICON_BUTTON, iconButton } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
 export const FIELD_ROWS = 8;
+export const FIELD_SIZE = 14;
+export const LOCKED_OPACITY = 0.45;
+export const FIELD_PY = 8;
+export const FIELD_BORDER = 1;
+export const LOCKED_HEIGHT = ICON_BUTTON + 2 * (FIELD_PY + FIELD_BORDER);
 export const FIELD_CONTEXT = "CampfireField";
 export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
@@ -69,21 +75,26 @@ export class Field {
     this.gone = new Set();
     this.returning = new Set();
     this.reclaimed = new Set();
-    this.problem = "";
+    this.setProblem("");
     this.keysProblem = "";
     this.armed = false;
+    this.hasKeyboard = false;
     this.enter = enterFallback(this.input, {
       rebind: (cx) => this.bindKeys(cx),
       enter: (cx) => this.pressed(FIELD_ACTIONS.send, cx),
       enterNow: (cx) => this.pressed(FIELD_ACTIONS.sendNow, cx),
       rebound: (cx) => {
-        this.problem = FIELD_TEXT.rebound;
+        this.setProblem(FIELD_TEXT.rebound);
         cx.notify();
       },
       changed: (cx) => this.edited(cx),
     });
     this.input.on("submit", (e, cx) => this.enter.submit(e, cx));
-    this.input.on("blur", (_e, cx) => this.otherKey(cx));
+    this.input.on("focus", (_e, cx) => this.keyboard(true, cx));
+    this.input.on("blur", (_e, cx) => {
+      this.keyboard(false, cx);
+      this.otherKey(cx);
+    });
     this.bindKeys(cx);
   }
 
@@ -127,6 +138,11 @@ export class Field {
     this.input.replace("");
   }
 
+  keyboard(has, cx) {
+    this.hasKeyboard = has;
+    cx.notify();
+  }
+
   otherKey(cx) {
     if (!this.armed) return;
     this.armed = false;
@@ -168,17 +184,25 @@ export class Field {
     cx.notify();
   }
 
+  empty() {
+    return this.input.value().trim() === "";
+  }
+
   taken(cx, more = false) {
-    const text = this.input.value();
-    if (text.trim() === "" && !more) return null;
+    if (this.empty() && !more) return null;
     if (!this.chat.canSend()) {
-      this.problem = FIELD_TEXT.failed(FIELD_TEXT.notConnected);
+      this.setProblem(FIELD_TEXT.failed(FIELD_TEXT.notConnected));
       cx.notify();
       return null;
     }
+    const text = this.input.value();
     this.recalled = null;
     this.setText("");
     return text;
+  }
+
+  setProblem(text, state = "failed") {
+    this.problem = { text, state };
   }
 
   offers(verb) {
@@ -221,13 +245,13 @@ export class Field {
       if (!stop.ok) problem = FIELD_TEXT.notStopped(stop.reason);
       const together = joined([...texts, text]);
       if (together) this.post({ id: freshId("m"), text: together }, LANES.queue, cx);
-      if (problem) this.problem = problem;
+      if (problem) this.setProblem(problem);
       if (!together) this.chat.told(cx);
     });
   }
 
   post({ id, text }, lane, cx) {
-    this.problem = "";
+    this.setProblem("");
     const sending = { id, text, state: "sending", acked: false };
     this.outbox = [...this.outbox.filter((m) => m.id !== id), sending];
     this.chat.sent(cx);
@@ -236,7 +260,7 @@ export class Field {
       if (told.ok) sending.acked = true;
       else if (this.served.some((m) => m.id === id)) {
         this.outbox = this.outbox.filter((m) => m !== sending);
-        this.problem = FIELD_TEXT.notSentNow(told.reason);
+        this.setProblem(FIELD_TEXT.notSentNow(told.reason));
       } else Object.assign(sending, { state: "failed", reason: told.reason });
       this.chat.told(cx);
     });
@@ -251,13 +275,13 @@ export class Field {
     }
     cx.spawn(async (cx) => {
       const told = await this.chat.tell(verb, { id: m.id });
-      if (!told.ok) this.problem = FIELD_TEXT.notTakenOut(told.reason);
-      else if (told.went) this.problem = FIELD_TEXT.went;
+      if (!told.ok) this.setProblem(FIELD_TEXT.notTakenOut(told.reason));
+      else if (told.went) this.setProblem(FIELD_TEXT.went, "idle");
       else {
         this.gone.add(m.id);
         this.outbox = this.outbox.filter((o) => o.id !== m.id);
         if (back) this.putBack([m.text]);
-        this.problem = "";
+        this.setProblem("");
       }
       this.chat.told(cx);
     });
@@ -266,7 +290,7 @@ export class Field {
   stop(cx) {
     cx.spawn(async (cx) => {
       const told = await this.stopper.stop(cx);
-      this.problem = told.ok ? "" : FIELD_TEXT.notStopped(told.reason);
+      this.setProblem(told.ok ? "" : FIELD_TEXT.notStopped(told.reason));
       this.chat.told(cx);
     });
   }
@@ -320,34 +344,46 @@ export class Field {
     return [...shown, ...this.outbox.filter((m) => m.state === "failed" && !ids.has(m.id)).map((m) => ({ ...m, local: true }))];
   }
 
-  message(m, t) {
+  message(m, look) {
+    const { t } = look;
     const id = `campfire-message-${m.id}`;
-    const buttons = [
-      this.offersLane(LANES.steer) && !this.chat.locked() && button(t, `${id}-send`, FIELD_TEXT.steer, false, (cx) => this.post(m, LANES.steer, cx)),
-      (m.local || this.offers(VERBS.takeBack)) && button(t, `${id}-take-back`, FIELD_TEXT.takeBack, false, (cx) => this.takeOut(m, VERBS.takeBack, cx)),
-      (m.local || this.offers(VERBS.discard)) && button(t, `${id}-discard`, FIELD_TEXT.discard, false, (cx) => this.takeOut(m, VERBS.discard, cx)),
+    const action = (key, label, run) => ({ key, label, run });
+    const actions = [
+      this.offersLane(LANES.steer) && !this.chat.locked() && action("send", FIELD_TEXT.steer, (cx) => this.post(m, LANES.steer, cx)),
+      (m.local || this.offers(VERBS.takeBack)) && action("take-back", FIELD_TEXT.takeBack, (cx) => this.takeOut(m, VERBS.takeBack, cx)),
+      (m.local || this.offers(VERBS.discard)) && action("discard", FIELD_TEXT.discard, (cx) => this.takeOut(m, VERBS.discard, cx)),
     ].filter(Boolean);
-    return h_flex().id(id).w_full().gap(10).items_center().px(10).py(6).rounded(8).bg(t.raised)
-      .child(div().flex_none().text_size(12).text_color(t.muted).child(m.state === "queued" ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? "")))
-      .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).truncate().child(m.text.split("\n")[0]))
-      .children(buttons.map((b) => b.flex_none()));
+    const queued = m.state === "queued";
+    return drawLine(look, {
+      id,
+      mark: dot(t, queued ? "idle" : "failed"),
+      name: queued ? FIELD_TEXT.queued : FIELD_TEXT.failed(m.reason ?? ""),
+      wraps: !queued,
+      detail: m.text.split("\n")[0],
+      uiDetail: true,
+      lit: true,
+      measure: actions.map((a, i) => div().id(`${id}-${a.key}`).cursor_pointer().text_size(LINE_SIZE).text_color(i === 0 ? t.foreground : t.muted)
+        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => a.run(cx)).child(a.label)),
+    });
   }
 
-  draw(t, column, padding, approvalRows) {
+  draw(look, column, padding, approvalRows) {
+    const { t } = look;
     const above = this.shownAbove();
     const problems = [
-      ["campfire-field-problem", this.problem],
-      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped)],
-      ["campfire-field-keys", this.keysProblem],
-      ["campfire-field-armed", this.armed && FIELD_TEXT.armed],
+      ["campfire-field-problem", this.problem.text, this.problem.state],
+      ["campfire-field-unstopped", this.unstopped && FIELD_TEXT.notStopped(this.unstopped), "failed"],
+      ["campfire-field-keys", this.keysProblem, "failed"],
+      ["campfire-field-armed", this.armed && FIELD_TEXT.armed, "idle"],
     ].filter(([, text]) => text);
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
     const control = stops
-      ? button(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx))
-      : sends && !locked && button(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
-    const box = h_flex().id("campfire-field").flex_1().min_w(0).px(12).py(8).rounded(10).border(1).border_color(t.border).bg(t.background)
+      ? iconButton(t, "campfire-stop", stopSquare(t), false, (cx) => this.stop(cx), FIELD_TEXT.stop)
+      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, (cx) => this.send(LANES.steer, cx), FIELD_TEXT.send, { disabled: this.empty() });
+    const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(FIELD_PY).rounded(10).border(FIELD_BORDER)
+      .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface).when(locked, (el) => el.min_h(LOCKED_HEIGHT))
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {
         cx.stop_propagation();
@@ -356,14 +392,15 @@ export class Field {
       // A key a binding takes reaches neither: the field's own (Backspace, arrows) end the Ctrl+X at their release.
       .on_key_down((e, cx) => e.key !== "enter" && this.otherKey(cx))
       .on_key_up((e, cx) => e.key !== "x" && this.otherKey(cx))
-      .when(locked, (el) => el.opacity(0.5))
-      .child(Textarea.new(this.input).flex_1().text_size(13.5).text_color(t.foreground).disabled(locked));
-    const row = h_flex().w_full().gap(8).items_end().when(sends, (el) => el.child(box)).when(Boolean(control), (el) => el.child(control.flex_none()));
-    return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).py(10).flex_none().border_t(1).border_color(t.border)
-      .child(v_flex().w_full().max_w(column).gap(8)
+      .child(div().flex_1().min_w(0).py(2.5)
+        .child(Textarea.new(this.input).w_full().text_size(FIELD_SIZE).text_color(t.foreground).disabled(locked).when(locked, (el) => el.opacity(LOCKED_OPACITY))))
+      .when(Boolean(control), (el) => el.child(control));
+    const row = sends ? box : h_flex().w_full().justify_end().child(control);
+    return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).pt(6).pb(16).flex_none()
+      .child(v_flex().w_full().max_w(column).gap(10)
         .children(approvalRows)
-        .children(above.map((m) => this.message(m, t)))
-        .children(problems.map(([id, text]) => div().id(id).text_size(12).text_color(t.muted).child(text)))
-        .child(row));
+        .children(above.map((m) => this.message(m, look)))
+        .children(problems.map(([id, text, state]) => statusLine(look, { id, text, state })))
+        .when(sends || Boolean(control), (el) => el.child(row)));
   }
 }

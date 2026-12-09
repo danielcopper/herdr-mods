@@ -6,9 +6,12 @@ import { Field } from "./field.js";
 import { Approvals } from "./approval.js";
 import { PAIR_NOTICES, PAIR_WAIT_MS, PairKeeper } from "./keeper.js";
 import { SWAP_NOTICES, swapPair } from "./swap.js";
-import { WORKING_HEIGHT, drawRow, drawWorking, hasText, shownText } from "./rows.js";
+import { WORKING_HEIGHT, drawRow, drawWorking, shownText } from "./rows.js";
+import { ThinkingFolds } from "./folds.js";
+import { statusLine } from "./look.js";
 import { CHAT_DEFAULTS, SETTINGS_FOLDER, chatSettings } from "./settings.js";
 import { unzoomed } from "../../lib/zoom.js";
+import { monoFont } from "../../lib/fonts.js";
 import { readSettingsFile, settingsFileOf, shownPath } from "../../lib/settings.js";
 import { firstLine } from "../../lib/text.js";
 import { reveal, scrolledOffset, spanStarts } from "../../lib/spans.js";
@@ -17,10 +20,14 @@ export * from "./swap.js";
 export * from "./field.js";
 export * from "./stopper.js";
 export * from "./approval.js";
+export * from "./look.js";
+export * from "./settings.js";
+export * from "./rows.js";
 
-export const COLUMN = 760;
+export const COLUMN = 680;
 export const LIST_PADDING = 24;
 export const ROW_GAP = 12;
+export const TURN_GAP = 36;
 export const MEASURE_BATCH = 12;
 export const MEASURE_REPORTS = 8;
 export const NEAR_END = 12;
@@ -64,7 +71,6 @@ function utf8Bytes(text) {
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
 
-
 export default class Campfire extends View {
   init(_props, cx) {
     const given = props() ?? {};
@@ -80,12 +86,13 @@ export default class Campfire extends View {
     this.reason = "";
     this.unreachable = "";
     this.rows = [];
+    this.turns = new Set();
     this.saved = [];
     this.savedDropped = 0;
     this.version = null;
     this.live = NO_LIVE;
     this.polling = 0;
-    this.flipped = new Set();
+    this.folds = new ThinkingFolds(this);
     this.chosen = CHAT_DEFAULTS;
     this.settingsProblem = "";
     this.readingSettings = false;
@@ -262,7 +269,7 @@ export default class Campfire extends View {
     this.live = live;
     this.takeLive(live, cx, capabilities);
     this.polling = 0;
-    this.flipped = new Set();
+    this.folds.reset([...rows, ...live.rows]);
     this.heights = {};
     this.lastHeight = {};
     this.drawn = {};
@@ -285,6 +292,7 @@ export default class Campfire extends View {
     this.version = version;
     this.live = live;
     this.takeRows();
+    this.folds.lingerEnded([...this.saved, ...this.live.rows], cx);
     this.keepAtEnd();
     cx.notify();
   }
@@ -305,9 +313,11 @@ export default class Campfire extends View {
   // answer once saved) keeps that one's height.
   takeRows() {
     const before = this.rows;
+    const turnsBefore = this.turns;
     const served = [...this.saved, ...this.live.rows];
     const all = [...served, ...this.field.rowsBeside(new Set([...served, ...this.live.messages].map((r) => r.id)))];
     this.rows = this.chosen.thinking === "hidden" ? all.filter((row) => row.kind !== "thinking") : all;
+    this.turns = new Set(this.rows.filter((row, i) => row.kind === "user" && i > 0 && this.rows[i - 1].kind !== "user").map((row) => row.id));
     this.late = new Set(this.rows.filter(parsesLate).map((row) => row.id));
     const ids = new Set(this.rows.map((row) => row.id));
     const gone = before.filter((row) => !ids.has(row.id));
@@ -319,32 +329,17 @@ export default class Campfire extends View {
       this.lastHeight[row.id] = this.lastHeight[was.id];
       const drawn = this.drawn[was.id];
       if (drawn) this.drawn[row.id] = { ...drawn, row: { ...drawn.row, id: row.id } };
-      const key = this.measureKey(was);
+      const key = this.measureKey(was, turnsBefore);
       if (key in this.heights) this.heights[this.measureKey(row)] = this.heights[key];
     }
   }
 
-  foldable(row) {
-    return row?.kind === "thinking" && row.ms !== undefined && hasText(row);
-  }
-
-  folded(row) {
-    return this.foldable(row) && (this.chosen.thinking === "folds") !== this.flipped.has(row.id);
-  }
-
-  toggle(id, cx) {
-    const row = this.rows.find((r) => r.id === id);
-    if (!this.foldable(row)) return;
-    if (this.flipped.has(id)) this.flipped.delete(id);
-    else this.flipped.add(id);
-    cx.notify();
-  }
-
-  measureKey(row) {
-    const key = `${row.id}:${row.text.length}`;
+  measureKey(row, turns = this.turns) {
+    const key = `${row.id}:${row.text.length}${turns.has(row.id) ? ":turn" : ""}`;
+    if (row.kind === "user") return `${key}:${this.chosen.bubbleLook}`;
     if (row.kind !== "thinking") return key;
     if (row.ms === undefined) return `${key}:now`;
-    return `${key}:${this.folded(row) ? "folded" : "open"}`;
+    return `${key}:${this.folds.folded(row) ? "folded" : "open"}`;
   }
 
   working() {
@@ -458,34 +453,35 @@ export default class Campfire extends View {
     return this.listWidth || COLUMN + 2 * LIST_PADDING;
   }
 
-  wrap(row, t, prefix = "row", folded = this.folded(row)) {
+  wrap(row, prefix = "row", folded = this.folds.folded(row)) {
     return h_flex().w_full().justify_center().px(LIST_PADDING).py(ROW_GAP / 2)
-      .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(t) : drawRow(row, t, prefix, folded)));
+      .when(this.turns.has(row.id), (el) => el.pt(TURN_GAP - ROW_GAP / 2))
+      .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(this.look) : drawRow(row, prefix, folded, this.look)));
   }
 
-  item({ row, folded }, t) {
-    return row.id === END_ID ? div() : this.wrap(row, t, "row", folded);
+  item({ row, folded }) {
+    return row.id === END_ID ? div() : this.wrap(row, "row", folded);
   }
 
   // herdr-shell materialize.rs SizeObserver (v0.1.20) reports a size only when it changes under the id: a new id asks again.
-  measure(row, t, column, width) {
+  measure(row, column, width) {
     const key = this.measureKey(row);
-    const folded = this.folded(row);
+    const folded = this.folds.folded(row);
     const observer = key in this.heights ? "watched" : (this.reports[key]?.round ?? 0);
     return div().id(`measure-${key}`).relative().w(width).flex_none()
-      .child(this.wrap(row, t, "measure", folded))
+      .child(this.wrap(row, "measure", folded))
       .child(div().id(`measure-${key}:${observer}`).absolute().inset_0()
         .on_size_change((size, cx) => this.measured(row, key, folded, column, width, size, cx)));
   }
 
   // Until its new height is known a changed row draws as last measured, so text and height change in one frame.
   placed(row, key) {
-    if (key in this.heights) return { row, folded: this.folded(row), size: this.heights[key] + ROW_GAP };
-    const drawn = this.drawn[row.id] ?? { row, folded: this.folded(row) };
+    if (key in this.heights) return { row, folded: this.folds.folded(row), size: this.heights[key] + ROW_GAP };
+    const drawn = this.drawn[row.id] ?? { row, folded: this.folds.folded(row) };
     return { ...drawn, size: (this.lastHeight[row.id] ?? ESTIMATED_HEIGHT) + ROW_GAP };
   }
 
-  list(t) {
+  list() {
     const rows = this.rows;
     const width = this.width();
     const column = Math.min(COLUMN, width - 2 * LIST_PADDING);
@@ -506,12 +502,12 @@ export default class Campfire extends View {
     let body = v_flex().id("campfire-list").relative().flex_1().min_h(0).w_full()
       .track_focus(this.listFocus).on_key_down((e, cx) => this.listKey(e, cx))
       .when(!ready, (el) => el.invisible())
-      .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item, t)))
-        .track_scroll(this.scroll).on_item_click((id, cx) => this.toggle(id, cx)).size_full())
+      .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item)))
+        .track_scroll(this.scroll).on_item_click((id, cx) => this.folds.toggle(this.rows.find((r) => r.id === id), cx)).size_full())
       .child(Scrollbar.vertical("campfire-rows").absolute().inset_0());
     if (measured.length) {
       body = body.child(v_flex().id("campfire-measure").absolute().top(0).left(MEASURE_OFFSET).w(width)
-        .children(measured.map((row) => this.measure(row, t, column, width))));
+        .children(measured.map((row) => this.measure(row, column, width))));
     }
     return body;
   }
@@ -522,19 +518,18 @@ export default class Campfire extends View {
     return this.dropped ? NOTICES.dropped(this.dropped) : NOTICES.empty;
   }
 
-  notice(t) {
+  noticeState() {
+    return this.status === "failed" || (this.status === "ready" && this.dropped) ? "failed" : "idle";
+  }
+
+  notice() {
     return v_flex().id("campfire-notice").flex_1().items_center().justify_center().px(LIST_PADDING)
-      .child(div().max_w(COLUMN).text_size(13).text_color(t.muted).child(this.noticeText()));
+      .child(h_flex().max_w(COLUMN).child(statusLine(this.look, { text: this.noticeText(), state: this.noticeState(), fill: false })));
   }
 
-  line(id, text, t) {
-    return h_flex().id(id).w_full().justify_center().px(LIST_PADDING).py(6).flex_none()
-      .child(div().max_w(COLUMN).text_size(12).text_color(t.muted).child(text));
-  }
-
-  noLiveStrip(t) {
-    return h_flex().id("campfire-no-live").w_full().px(LIST_PADDING).py(8).flex_none().bg(t.raised).border_t(1).border_color(t.border)
-      .text_size(12.5).text_color(t.muted).child(NOTICES.noLive);
+  line(id, text, state = "failed") {
+    return h_flex().id(id).w_full().justify_center().px(LIST_PADDING).py(2).flex_none()
+      .child(div().w_full().max_w(COLUMN).child(statusLine(this.look, { text, state })));
   }
 
   render() {
@@ -542,16 +537,17 @@ export default class Campfire extends View {
     this.drawnAt = Date.now();
     this.followKeyboard();
     const t = theme();
+    this.look = { ...this.chosen, t, mono: monoFont() };
     const ready = this.status === "ready";
     const shown = ready && (this.rows.length > 0 || this.working());
     return v_flex().id("campfire").size_full().bg(t.surface)
       .on_size_change((size, cx) => this.resize(size, cx))
-      .child(shown ? this.list(t) : this.notice(t))
-      .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped), t)))
-      .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable), t)))
-      .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem, t)))
-      .when(Boolean(this.pair.problem), (el) => el.child(this.line("campfire-pair", this.pair.problem, t)))
-      .when(ready && !this.live.connected, (el) => el.child(this.noLiveStrip(t)))
-      .when(ready, (el) => el.child(this.field.draw(t, COLUMN, LIST_PADDING, this.approvals.draw(t))));
+      .child(shown ? this.list() : this.notice())
+      .when(shown && this.dropped > 0, (el) => el.child(this.line("campfire-dropped", NOTICES.dropped(this.dropped))))
+      .when(ready && Boolean(this.unreachable), (el) => el.child(this.line("campfire-unreachable", NOTICES.failed(this.unreachable))))
+      .when(Boolean(this.settingsProblem), (el) => el.child(this.line("campfire-settings", this.settingsProblem)))
+      .when(Boolean(this.pair.problem.text), (el) => el.child(this.line("campfire-pair", this.pair.problem.text, this.pair.problem.state)))
+      .when(ready && !this.live.connected, (el) => el.child(this.line("campfire-no-live", NOTICES.noLive, "idle")))
+      .when(ready, (el) => el.child(this.field.draw(this.look, COLUMN, LIST_PADDING, this.approvals.draw(this.look))));
   }
 }

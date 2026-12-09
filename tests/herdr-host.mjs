@@ -5,9 +5,10 @@
 // the importing module asks for: View as an empty class, everything else as
 // a function (with `.new` and any other member) that calls the fake host a
 // test puts in globalThis[hostName], and throws when there is none. The
-// global fetch calls that host's fetch too. element, fakeCx and deferred are
-// the fake gpui's elements, a fake cx under herdr's rule for one, and a
-// promise a test settles.
+// global fetch calls that host's fetch too, and each method of the global
+// window (`window.paint_path`) the host's "window.<name>". element, fakeCx
+// and deferred are the fake gpui's elements, a fake cx under herdr's rule
+// for one, and a promise a test settles.
 //
 // The themes are lib/themes/'s, as herdr's theme() gives them.
 
@@ -46,6 +47,13 @@ export function fakeHerdr(hostName) {
     if (!fetch) throw new Error("fetch is not available under node");
     return fetch(...args);
   };
+  globalThis.window = new Proxy({}, {
+    get: (_target, name) => (...args) => {
+      const h = globalThis[hostName]?.[`window.${String(name)}`];
+      if (!h) throw new Error(`window.${String(name)} is not available under node`);
+      return h(...args);
+    },
+  });
   registerHooks({
     resolve(specifier, context, next) {
       if (!STUBBED.has(specifier)) return next(specifier, context);
@@ -166,12 +174,13 @@ export function element(kind, lacks = []) {
 // (gpui-kit, crates/shell/src/scope.rs, StaleContext).
 export const STALE_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-// A fake cx; its timers run when a test calls fire(), tick() or look() (the
-// every-timers of `watchMs`, then what they queued), and a sleep ends when
-// it calls wake(). bind_keys records the bindings in `bound` and gives what
-// `bindKeys` (by default: how many it got) gives or throws; focus_handle
-// gives what `focusHandle` gives; write_to_clipboard keeps its text in
-// `clipboard`.
+// A fake cx; its timers, each with its ms, run when a test calls fire(),
+// tick() or look() (the every-timers of `watchMs`, then what they queued),
+// or one of them alone with fireOne(fn), which gives the redraws it asked for,
+// and a sleep ends when it calls wake(). bind_keys records the bindings in
+// `bound` and gives what `bindKeys` (by default: how many it got) gives or
+// throws; focus_handle gives what `focusHandle` gives; write_to_clipboard
+// keeps its text in `clipboard`.
 //
 // herdr's rule for a cx (gpui-kit, crates/shell/src/typings.rs,
 // AsyncContext; scope.rs, with_context): a handler (a key, a click, an
@@ -179,9 +188,10 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 // once the call returns; init, cx.spawn's body and a cx.timer callback get
 // an AsyncContext, which names no call and stays valid. So call(fn) runs a
 // handler `fn` with a cx of its own that goes stale when it returns, and
-// every use of a stale cx throws herdr's words; the timers fire(), tick()
-// and look() run, and every spawn, get a lasting one, as does the cx this
-// returns, which init gets. It counts the redraws asked for in `notified`.
+// every use of a stale cx throws herdr's words; the timers fire(),
+// fireOne(), tick() and look() run, and every spawn, get a lasting one,
+// as does the cx this returns, which init gets. It counts the redraws
+// asked for in `notified`.
 export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle = notAvailable("focus_handle"), watchMs } = {}) {
   const cx = { later: [], every: [], sleeping: [], bound: [], stopped: 0, notified: 0 };
   // A cx for one call; `lasting`: an AsyncContext, which never goes stale.
@@ -204,7 +214,7 @@ export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle =
         return d.promise;
       }),
       timer: {
-        after: live((ms, fn) => cx.later.push(fn)),
+        after: live((ms, fn) => cx.later.push(Object.assign(fn, { ms }))),
         // A task whose cancel() takes it out of `every`.
         every: live((ms, fn) => {
           cx.every.push(Object.assign(fn, { ms }));
@@ -238,6 +248,13 @@ export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle =
     async fire() {
       for (const fn of cx.later.splice(0)) fn(scope(true));
       await settle();
+    },
+    async fireOne(fn) {
+      cx.later = cx.later.filter((f) => f !== fn);
+      const before = cx.notified;
+      fn(scope(true));
+      await settle();
+      return cx.notified - before;
     },
     async tick() {
       for (const fn of cx.every) fn(scope(true));
@@ -298,5 +315,6 @@ export function catppuccinTheme() {
     ? { raised: mix(bg, "#000000", 0.035), selected: "#00000012", border: "#00000017", chrome: mix(bg, "#e8e8e2", 0.6) }
     : { raised: mix(bg, "#ffffff", 0.09), selected: "#ffffff17", border: "#ffffff18", chrome: mix(bg, "#000000", 0.32) };
   const ansi = Object.fromEntries(file.ansi.map((c, i) => [`ansi${i}`, c]));
-  return { ...ansi, background: bg, surface: bg, foreground: fg, ...panels, muted: mix(bg, fg, light ? 0.66 : 0.6), dim: mix(bg, fg, light ? 0.46 : 0.38), accent: file.ansi[4], working: file.ansi[3], ...file.colors };
+  const deeper = light ? { canvas: mix(bg, "#e8e8e2", 0.2), input: "#00000026" } : { canvas: mix(bg, "#000000", 0.16), input: "#ffffff24" };
+  return { ...ansi, background: bg, surface: bg, foreground: fg, ...panels, ...deeper, muted: mix(bg, fg, light ? 0.66 : 0.6), dim: mix(bg, fg, light ? 0.46 : 0.38), accent: file.ansi[4], working: file.ansi[3], blocked: file.ansi[1], ...file.colors };
 }

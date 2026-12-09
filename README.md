@@ -788,18 +788,20 @@ campfire is in beta: what it shows and how it behaves may still change between r
 2. Copy the `campfire/` folder of a release's archive, or a checkout's `mods/campfire/`, to
    `~/.config/herdr-app/mods/campfire/`.
 3. Start `claude` in a herdr terminal: its chat opens in the terminal's place.
-4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows and whether a new session shows the
-   chat or the terminal first ([RECIPE.md](mods/campfire/RECIPE.md), "Settings"); a thinking has text only where Claude
-   Code's settings set `showThinkingSummaries` to `true`.
+4. Optionally, `~/.config/herdr-app/campfire/settings.json` says how thinking shows and how many seconds one that ended
+   stays open before it folds, whether a new session shows the chat or the terminal first, and at which side your
+   messages stand, whether a stripe marks them or their tone fills them, and in which tone
+   ([RECIPE.md](mods/campfire/RECIPE.md), "Settings"); a thinking has text only where Claude Code's settings set
+   `showThinkingSummaries` to `true`.
 
 What it reaches: the chat asks `127.0.0.1` with `fetch` and sends it your messages, stops and answers to permission
 requests, reads its settings file, writes the clipboard with what Ctrl+X cuts in its text field, runs `sh` to pipe
 requests into `hc connect` for herdr's layout document and `hc label` for the terminal's labels `campfire.chat` and
-`campfire.paired`, presses Escape in the terminal with `hc keys` for "Stop", and runs herdr's `pane.focus`, `pane.split`
-and `pane.close`; campfire-claude runs the helper with `node`, reports to it on `127.0.0.1`, submits the chat's messages
-to the session and stops its answer, holds the session's permission requests for the chat's answer, and opens and closes
-the chat with `herdr-app` and `hc`; the helper reads the session's transcript and runs herdr's `hc label` and `hc get`;
-[SECURITY.md](SECURITY.md) says more.
+`campfire.paired`, presses Escape in the terminal with `hc keys` to stop an answer, and runs herdr's `pane.focus`,
+`pane.split` and `pane.close`; campfire-claude runs the helper with `node`, reports to it on `127.0.0.1`, submits the
+chat's messages to the session and stops its answer, holds the session's permission requests for the chat's answer, and
+opens and closes the chat with `herdr-app` and `hc`; the helper reads the session's transcript and runs herdr's
+`hc label` and `hc get`; [SECURITY.md](SECURITY.md) says more.
 
 ## Develop
 

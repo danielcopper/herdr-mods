@@ -245,6 +245,60 @@ export const firstLine = (text) => String(text ?? "").trim().split("\n")[0];
 export const andJoined = (texts) => lastJoined(texts, "und");
 export const orJoined = (texts) => lastJoined(texts, "oder");
 
+// ==== lib/colors.js ====
+
+// copper's colors for mods and tints of a theme's own, which every mod draws
+// with beside the theme's names.
+
+// copper's hues by its names, each as the theme name a mod draws it in on a
+// theme without copper's colors (lasso's ui/tones.js says who takes orange's
+// ansi11).
+export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", violet: "ansi5", teal: "ansi6", orange: "ansi11" };
+
+// A theme color: #rrggbb, or #rrggbbaa (herdr's translucent surfaces); OPAQUE
+// only the first.
+export const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
+export const OPAQUE = /^#[0-9a-f]{6}$/i;
+export const channels = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
+// `hex` with `alpha`: its first six digits, so a color with alpha of its own
+// takes this one instead; anything else gives `fallback` (by default `hex`
+// as it is).
+export const tint = (hex, alpha, fallback = hex) => (HEX.test(hex ?? "") ? `${hex.slice(0, 7)}${alpha}` : fallback);
+
+// `top` (its first six digits) at `alpha` laid over the opaque `ground`, as
+// an opaque #rrggbb: the same color whatever lies under it. `fallback` where
+// `top` is no color or `ground` no opaque one.
+export function layered(top, alpha, ground, fallback) {
+  if (!HEX.test(top ?? "") || !OPAQUE.test(ground ?? "")) return fallback;
+  const a = Number.parseInt(alpha, 16) / 255;
+  const under = channels(ground);
+  return `#${channels(top).map((c, i) => Math.round(c * a + under[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
+}
+
+// copper's colors for mods (copper-design's herdr port carries them as
+// copper-<color>-<key> since v0.4.0): of each base color, its tinted
+// backgrounds, step 3 at rest and step 4 beside it, and its text color
+// (copper-<color>-text), which reads at 4.5:1 or more on both and on the
+// theme's background. ANSI_COPPER names the copper color of each slot of
+// COPPER_HUES.
+export const ANSI_COPPER = Object.fromEntries(Object.entries(COPPER_HUES).map(([color, tone]) => [tone, color]));
+const COPPER_COLORS = [...Object.values(ANSI_COPPER), "neutral"];
+const COPPER_KEYS = [3, 4, "text"];
+export const copperKey = (color, key) => (key === undefined ? `copper-${color}` : `copper-${color}-${key}`);
+
+// Whether the theme `t` carries every copper step and text color the mods take, each an
+// opaque #rrggbb. One answer for the whole theme: a theme that misses one (a
+// copper theme before v0.4.0, without text colors) draws in its own colors
+// and their tints throughout.
+export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
+
+const copperThemes = new WeakMap();
+export function copperOr(t, key, own) {
+  if (!copperThemes.has(t)) copperThemes.set(t, copperColors(t));
+  return copperThemes.get(t) ? (t[key] ?? own) : own;
+}
+
 // ==== src/lasso/shared.js ====
 
 // What the board's modules share: its names, its error and how one is
@@ -381,11 +435,6 @@ export const DRAFT_REVIEW = "Entwurf";
 
 export const NOTIFIED = "ungelesen";
 
-// copper's hues by its names, each as the theme name the board draws it in
-// (ui/tones.js takes those to copper's colors and says who takes orange's
-// ansi11).
-export const COPPER_HUES = { red: "ansi1", green: "ansi2", yellow: "ansi3", blue: "ansi4", violet: "ansi5", teal: "ansi6", orange: "ansi11" };
-
 // The tones a PR list's section may take (the settings file, a section's
 // "tone"): copper's hues but orange, the mark's (ui/tones.js, markColor);
 // and the order in which sections without one take them, by their place,
@@ -476,6 +525,11 @@ export function ageLabel(iso, now) {
   if (days < 7) return `vor ${days} Tagen`;
   return `${then.getDate()}.${then.getMonth() + 1}.`;
 }
+
+// ==== lib/fonts.js ====
+
+// herdr's terminal font, where its settings name one.
+export const monoFont = () => settings()?.font_family ?? "JetBrains Mono";
 
 // ==== src/lasso/kinds/index.js ====
 
@@ -6516,8 +6570,8 @@ export const layers = { boardLayer, showTab, leaveLayer };
 // by its GitHub color's hue, and an issue type's, by its named color, with
 // the color an Epic by its title takes (which items are one: cardType and
 // epicLabel in shared.js); the board's colors in a theme, its palette
-// (paletteOf); how strong the tints are on a theme without copper's colors;
-// and tint, which the rest of the board tints with too.
+// (paletteOf); and how strong the tints are on a theme without copper's
+// colors.
 // Which theme name a status or a state has, its source says (GITHUB_COLORS,
 // CATEGORY_COLORS), and a PR list section's, the settings file
 // (SECTION_TONES in shared.js); the selected look, border and background, is
@@ -6546,51 +6600,14 @@ export const CHIP_ALPHA = "1a";
 export const HEAD_ALPHA = "11";
 export const SELECTED_ALPHA = "14";
 
-// A theme color: #rrggbb, or #rrggbbaa (herdr's translucent surfaces); OPAQUE
-// only the first.
-const HEX = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
-const OPAQUE = /^#[0-9a-f]{6}$/i;
-const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-// `hex` with `alpha`: its first six digits, so a color with alpha of its own
-// takes this one instead; anything else gives `fallback` (by default `hex`
-// as it is).
-export const tint = (hex, alpha, fallback = hex) => (HEX.test(hex ?? "") ? `${hex.slice(0, 7)}${alpha}` : fallback);
-
-// `top` (its first six digits) at `alpha` laid over the opaque `ground`, as
-// an opaque #rrggbb: the same color whatever lies under it. `fallback` where
-// `top` is no color or `ground` no opaque one.
-export function layered(top, alpha, ground, fallback) {
-  if (!HEX.test(top ?? "") || !OPAQUE.test(ground ?? "")) return fallback;
-  const a = parseInt(alpha, 16) / 255;
-  const under = channels(ground);
-  return `#${channels(top).map((c, i) => Math.round(c * a + under[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
-}
-
-// copper's colors for mods that the board takes (copper-design's herdr port
-// carries them as copper-<color>-<key> since v0.4.0): of each base color,
-// its tinted backgrounds, step 3 at rest and step 4 beside it, and its text
-// color (copper-<color>-text), which reads at 4.5:1 or more on both and on
-// the theme's background.
-//
-// A tone's copper color is its ANSI slot's: copper's port lays ansi1 to
-// ansi6 out as red, green, yellow, blue, violet and teal, and a bright
-// variant counts as its plain one (chipTone), but for ansi11, which stands
-// for orange: GitHub's ORANGE takes it (GITHUB_COLORS), a label takes it
-// for copper's orange (hueTone), and the mark on a pull request the viewer
+// A tone's copper color is its ANSI slot's (ANSI_COPPER): copper's port lays
+// ansi1 to ansi6 out as red, green, yellow, blue, violet and teal, and a
+// bright variant counts as its plain one (chipTone), but for ansi11, which
+// stands for orange: GitHub's ORANGE takes it (GITHUB_COLORS), a label takes
+// it for copper's orange (hueTone), and the mark on a pull request the viewer
 // has to act on is drawn in it (markColor). Any other tone (muted, dim) is
-// the neutral. COPPER_HUES (shared.js) holds the slots by copper's names.
-const ANSI_COPPER = Object.fromEntries(Object.entries(COPPER_HUES).map(([color, tone]) => [tone, color]));
-const COPPER_COLORS = [...Object.values(ANSI_COPPER), "neutral"];
-const COPPER_KEYS = [3, 4, "text"];
-const copperKey = (color, key) => `copper-${color}-${key}`;
+// the neutral.
 const copperColor = (tone) => ANSI_COPPER[tone] ?? ANSI_COPPER[chipTone(tone)] ?? "neutral";
-
-// Whether the theme `t` carries every copper color the board takes, each an
-// opaque #rrggbb. One answer for the whole theme: a theme that misses one (a
-// copper theme before v0.4.0, without text colors) draws in its own colors
-// and their tints throughout.
-export const copperColors = (t) => COPPER_COLORS.every((color) => COPPER_KEYS.every((key) => OPAQUE.test(t[copperKey(color, key)] ?? "")));
 
 // Where a label's color turns from copper's red to its orange, as an OKLCH
 // hue in degrees: further toward orange than halfway between their text
@@ -6861,24 +6878,31 @@ export const unzoomed = (px) => px / (Number(settings()?.zoom) || 1);
 
 // ==== lib/button.js ====
 
+export const ICON_BUTTON = 26;
+export const OFF_OPACITY = 0.3;
+
+const framed = (el, id) => el.id(id).rounded(6);
+const clickable = (el, id, action) => framed(el, id).text_size(12).cursor_pointer().on_click((_e, cx) => action(cx));
+
 // A button; `primary` is the solid one. A disabled one ignores clicks.
-export function button(t, id, label, primary, action, disabled = false) {
-  return div()
-    .id(id)
+export function button(t, id, label, primary, action, { disabled = false } = {}) {
+  return clickable(div(), id, (cx) => {
+    if (!disabled) action(cx);
+  })
     .px(12)
     .py(7)
-    .rounded(6)
-    .text_size(12)
-    .cursor_pointer()
     .opacity(disabled ? 0.5 : 1)
     .bg(primary ? t.solid : t.raised)
     .text_color(primary ? t.solid_foreground : t.foreground)
     .when(primary, (el) => el.font_semibold())
     .hover((s) => s.bg(primary ? t.accent : t.hover))
-    .on_click((_e, cx) => {
-      if (!disabled) action(cx);
-    })
     .child(label);
+}
+
+export function iconButton(t, id, icon, primary, action, label, { disabled = false } = {}) {
+  const el = h_flex().flex_none().w(ICON_BUTTON).h(ICON_BUTTON).justify_center().items_center()
+    .bg(primary ? t.foreground : t.raised).accessibility_label(label).child(icon);
+  return disabled ? framed(el, id).opacity(OFF_OPACITY) : clickable(el, id, action).hover((s) => s.opacity(0.85));
 }
 
 // ==== src/lasso/ui/helpers.js ====
@@ -11046,8 +11070,8 @@ export const startModal = {
             .border_t(1)
             .border_color(t.border)
             .child(div().flex_1().text_size(12).text_color(t.muted).child(m.busy ?? hint))
-            .child(button(t, "start-cancel", "Abbrechen Esc", false, (cx) => b.closeModal(cx), Boolean(m.busy)))
-            .child(button(t, "start-go", "Starten ↵", true, (cx) => startModal.start(b, cx), Boolean(m.busy))),
+            .child(button(t, "start-cancel", "Abbrechen Esc", false, (cx) => b.closeModal(cx), { disabled: Boolean(m.busy) }))
+            .child(button(t, "start-go", "Starten ↵", true, (cx) => startModal.start(b, cx), { disabled: Boolean(m.busy) })),
         ),
       listShield(b),
     );
@@ -15859,7 +15883,7 @@ export default class Board extends View {
     this.watchShown(cx);
     this.followFocus(cx);
     const t = theme();
-    const mono = settings().font_family ?? "JetBrains Mono";
+    const mono = monoFont();
     const view = this.view();
     if (view) this.keepLine(view);
     const st = view ? this.state(view.id) : null;

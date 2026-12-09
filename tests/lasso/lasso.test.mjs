@@ -5179,6 +5179,20 @@ async function openStart(b, cx) {
   assert.equal(b.modal?.kind, "start");
 }
 
+test("UI: while the start dialog starts its buttons are dimmed and take no click: Abbrechen does not close it, Starten starts nothing more", async () => {
+  const { b, cx, host } = await openBoard();
+  await openStart(b, cx);
+  const buttons = () => ["start-cancel", "start-go"].map((id) => byId(b.render(), id));
+  assert.deepEqual(buttons().map((el) => el.with.opacity), [[1], [1]]);
+  await press(b, cx, "tab");
+  await press(b, cx, "enter");
+  assert.equal(b.modal.busy, "Sitzung wird geöffnet …");
+  assert.deepEqual(buttons().map((el) => el.with.opacity), [[0.5], [0.5]]);
+  for (const el of buttons()) el.with.on_click[0]({}, cx);
+  await settle();
+  assert.deepEqual([b.modal?.kind, host.open("sh").length], ["start", 1]);
+});
+
 test("UI: Enter in the dialog opens the session in the checkout, as a tab in the shown space; Esc does nothing while it starts", async () => {
   const { b, cx, host } = await openBoard();
   await openStart(b, cx);
@@ -17935,15 +17949,6 @@ test("UI: a PR tab's repos turned off apply to a saved state it draws and to a r
   assert.deepEqual(b.navColumns(b.view())[0].shown.map((r) => r.number), [], "the read that ends after the switch shows neither");
 });
 
-// Runs the timer queued at `index` in cx.later alone, with a cx that
-// counts its draws → how many it asked for.
-async function fireCounted(cx, index) {
-  let n = 0;
-  cx.later.splice(index, 1)[0]({ ...cx, notify: () => n++ });
-  await settle();
-  return n;
-}
-
 test("UI: on start the entries of views the settings file no longer has are dropped; a saved state of another form of the view is not drawn; the other views' saved states come after the first draw; one too large to save drops the one before and says so in herdr's log and beside the view's age, drawn once as it comes and once as it goes, until a read is saved", async () => {
   const at = realNow() - MIN;
   logged.length = 0;
@@ -17962,7 +17967,7 @@ test("UI: on start the entries of views the settings file no longer has are drop
   const save = cx.later.length;
   await host.answer("gh", ok(JSON.stringify(huge)));
   assert.equal(st().data.shape, "board", "drawn");
-  assert.equal(await fireCounted(cx, save), 1, "one draw for the line");
+  assert.equal(await cx.fireOne(cx.later[save]), 1, "one draw for the line");
   await cx.fire();
   assert.equal(memory.has(board.savedKey(MINE)), false, "not saved, and the older entry gone");
   assert.ok(logged.includes(`board: ${board.savedKey(MINE)} not saved: more than ${board.SAVED_MAX} bytes`), logged.join("\n"));
@@ -17974,7 +17979,7 @@ test("UI: on start the entries of views the settings file no longer has are drop
     await press(b, cx, "r");
     const queued = cx.later.length;
     await host.answer("gh", ok(fixture("github-board.json")), isMineCall);
-    const draws = await fireCounted(cx, queued);
+    const draws = await cx.fireOne(cx.later[queued]);
     await cx.fire();
     return draws;
   };
