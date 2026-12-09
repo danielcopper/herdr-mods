@@ -32,10 +32,12 @@ campfire is in beta: what it shows and how it behaves may still change between r
   field and a request have a border; only the dot of a running thinking and the square that stops an answer pulse,
   beside the fire.
 - A thinking as a line: a pulsing dot and "Denkt …" with its text below while it lasts, then "▸ Gedacht" with its
-  duration at the right ("9 s"): folded to that line by default or open ("▾") as the settings file says, or never shown
-  with "hidden"; a click opens a folded one and folds an open one. Claude Code sends a thinking's text only where its
-  settings set `showThinkingSummaries` to `true`; a thinking without text shows "Denkt …" alone while it lasts, then
-  "Gedacht" with a grey dot in place of the arrow, which a click does not open.
+  duration at the right ("9 s"): by default it stays open ("▾") for three seconds after it ends, then folds to that line
+  (one that had ended before the chat loaded shows folded), or it stays open as the settings file says, or never shows
+  with "hidden"; a click opens a folded one and folds an open one, one in its three seconds too, and it stays as the
+  click left it. Claude Code sends a thinking's text only where its settings set `showThinkingSummaries` to `true`; a
+  thinking without text shows "Denkt …" alone while it lasts, then "Gedacht" with a grey dot in place of the arrow,
+  which a click does not open.
 - While the session is busy, the working line below the newest row: campfire's fire (`fire.gif`, drawn by
   `scripts/campfire-fire.mjs`) and "Arbeitet", in the theme's working color.
 - An answer's text grows as it is written and ends as the row the saved conversation holds, at the same height. The list
@@ -76,12 +78,22 @@ campfire is in beta: what it shows and how it behaves may still change between r
 `~/.config/herdr-app/campfire/settings.json`, read every second; without it the defaults hold:
 
 ```json
-{ "thinking": "folds", "start": "chat", "bubbleSide": "left", "bubbleLook": "stripe", "bubbleTone": "blue" }
+{
+  "thinking": "folds",
+  "thinkingFoldSeconds": 3,
+  "start": "chat",
+  "bubbleSide": "left",
+  "bubbleLook": "stripe",
+  "bubbleTone": "blue"
+}
 ```
 
-`thinking`: `"shown"` (stays open), `"folds"` (folds to one line with its duration once it ends) or `"hidden"` (never
-shown). Thinking shows only from the moment the helper process started: none from before, after `/clear` or `/resume`.
-Its text needs Claude Code's setting `showThinkingSummaries`.
+`thinking`: `"shown"` (stays open), `"folds"` (folds to one line with its duration `thinkingFoldSeconds` after it ends)
+or `"hidden"` (never shown). Thinking shows only from the moment the helper process started: none from before, after
+`/clear` or `/resume`. Its text needs Claude Code's setting `showThinkingSummaries`.
+
+`thinkingFoldSeconds`: a number from 0, how many seconds a thinking stays open after it ends before it folds, where
+`thinking` is `"folds"`; 0 folds it at once. A click in that time folds it at once.
 
 `start`: `"chat"` or `"terminal"`, which of the two a new session's pair shows first. A pair made already keeps what it
 shows; a chat the swap opens shows the chat.
@@ -366,9 +378,10 @@ the theme's own on another. Orange and red are left out: they mean running and n
   the terminal's dialog appears.
 - A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
 - The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
-  each of its settings, an answer's text with its line height, a thinking's line and the working line in the terminal
-  font, the dot of a running thinking and the square that stops pulsing, a queued message as a line, the text field's
-  frame, one line high with the arrow beside its text (dimmed while the field is empty, at the bottom right with several
-  lines), a request as a card whose stripe follows its rounded corners, with its command, and each other field under its
-  name, on the theme's canvas, its description as plain text, and "Schon an Claude Code gesendet." with a ring.
+  each of its settings, its stripe following its rounded corners at either side, a thinking open for three seconds after
+  it ends, an answer's text with its line height, a thinking's line and the working line in the terminal font, the dot
+  of a running thinking and the square that stops pulsing, a queued message as a line, the text field's frame, one line
+  high with the arrow beside its text (dimmed while the field is empty, at the bottom right with several lines), a
+  request as a card whose stripe follows its rounded corners, with its command, and each other field under its name, on
+  the theme's canvas, its description as plain text, and "Schon an Claude Code gesendet." with a ring.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.
