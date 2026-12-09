@@ -189,8 +189,9 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 // an AsyncContext, which names no call and stays valid. So call(fn) runs a
 // handler `fn` with a cx of its own that goes stale when it returns, and
 // every use of a stale cx throws herdr's words; the timers fire(),
-// fireOne(), tick() and look() run, and every spawn, get a lasting one, as does the cx this
-// returns, which init gets. It counts the redraws asked for in `notified`.
+// fireOne(), tick() and look() run, and every spawn, get a lasting one,
+// as does the cx this returns, which init gets. It counts the redraws
+// asked for in `notified`.
 export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle = notAvailable("focus_handle"), watchMs } = {}) {
   const cx = { later: [], every: [], sleeping: [], bound: [], stopped: 0, notified: 0 };
   // A cx for one call; `lasting`: an AsyncContext, which never goes stale.

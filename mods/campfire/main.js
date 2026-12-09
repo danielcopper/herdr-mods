@@ -2043,7 +2043,6 @@ function utf8Bytes(text) {
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
 
-
 export default class Campfire extends View {
   init(_props, cx) {
     const given = props() ?? {};
