@@ -176,6 +176,7 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 
 // A fake cx; its timers, each with its ms, run when a test calls fire(),
 // tick() or look() (the every-timers of `watchMs`, then what they queued),
+// or one of them alone with fireOne(fn), which gives the redraws it asked for,
 // and a sleep ends when it calls wake(). bind_keys records the bindings in
 // `bound` and gives what `bindKeys` (by default: how many it got) gives or
 // throws; focus_handle gives what `focusHandle` gives; write_to_clipboard
@@ -187,8 +188,8 @@ export const STALE_CX = "cx is no longer valid: it was captured during an earlie
 // once the call returns; init, cx.spawn's body and a cx.timer callback get
 // an AsyncContext, which names no call and stays valid. So call(fn) runs a
 // handler `fn` with a cx of its own that goes stale when it returns, and
-// every use of a stale cx throws herdr's words; the timers fire(), tick()
-// and look() run, and every spawn, get a lasting one, as does the cx this
+// every use of a stale cx throws herdr's words; the timers fire(),
+// fireOne(), tick() and look() run, and every spawn, get a lasting one, as does the cx this
 // returns, which init gets. It counts the redraws asked for in `notified`.
 export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle = notAvailable("focus_handle"), watchMs } = {}) {
   const cx = { later: [], every: [], sleeping: [], bound: [], stopped: 0, notified: 0 };
@@ -246,6 +247,13 @@ export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle =
     async fire() {
       for (const fn of cx.later.splice(0)) fn(scope(true));
       await settle();
+    },
+    async fireOne(fn) {
+      cx.later = cx.later.filter((f) => f !== fn);
+      const before = cx.notified;
+      fn(scope(true));
+      await settle();
+      return cx.notified - before;
     },
     async tick() {
       for (const fn of cx.every) fn(scope(true));

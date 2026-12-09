@@ -915,9 +915,7 @@ test('with "folds" a thinking that ends stays open for three seconds by default 
     await polled(live, LIVE_ANSWER.served.writing);
     assert.deepEqual(shown(view).slice(-4, -1), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED], String(settingsText));
     assert.deepEqual(cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [ms], String(settingsText));
-    const redraws = cx.notified;
-    await runTimer(cx, cx.later.find((fn) => fn.ms === ms));
-    assert.ok(cx.notified > redraws, `the fold asks for a redraw, ${settingsText}`);
+    assert.ok((await cx.fireOne(cx.later.find((fn) => fn.ms === ms))) > 0, `the fold asks for a redraw, ${settingsText}`);
     assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], String(settingsText));
   }
   const loaded = await liveChat({}, LIVE_ANSWER.served.written);
@@ -928,13 +926,6 @@ test('with "folds" a thinking that ends stays open for three seconds by default 
   assert.deepEqual(shown(atOnce.view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], "0 folds it at once");
 });
 
-// Runs one of the timers waiting in `cx.later`, as herdr does when it comes due before the others.
-async function runTimer(cx, fn) {
-  cx.later = cx.later.filter((f) => f !== fn);
-  fn(cx);
-  await settle();
-}
-
 test("two thinkings that end in different polls each stay open for their own delay", async () => {
   const live = await liveChat();
   const { view, cx, host } = live;
@@ -942,12 +933,12 @@ test("two thinkings that end in different polls each stay open for their own del
   const firstEnded = { ...LIVE_ANSWER.served.thinking, live: { ...LIVE_ANSWER.served.thinking.live, rows: [first, { id: second.id, kind: "thinking", text: second.text }] } };
   await polled(live, firstEnded);
   const firstFold = cx.later.find((fn) => fn.ms === 3000);
-  await runTimer(cx, cx.later.find((fn) => fn.ms === chat.LIVE_MS));
+  await cx.fireOne(cx.later.find((fn) => fn.ms === chat.LIVE_MS));
   await host.answer(ok(JSON.stringify(LIVE_ANSWER.served.writing)));
   assert.equal(cx.later.filter((fn) => fn.ms === 3000).length, 2);
-  await runTimer(cx, firstFold);
+  await cx.fireOne(firstFold);
   assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED]);
-  await runTimer(cx, cx.later.find((fn) => fn.ms === 3000));
+  await cx.fireOne(cx.later.find((fn) => fn.ms === 3000));
   assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED]);
 });
 

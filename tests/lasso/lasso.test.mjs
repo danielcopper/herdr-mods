@@ -17949,15 +17949,6 @@ test("UI: a PR tab's repos turned off apply to a saved state it draws and to a r
   assert.deepEqual(b.navColumns(b.view())[0].shown.map((r) => r.number), [], "the read that ends after the switch shows neither");
 });
 
-// Runs the timer queued at `index` in cx.later alone, with a cx that
-// counts its draws → how many it asked for.
-async function fireCounted(cx, index) {
-  let n = 0;
-  cx.later.splice(index, 1)[0]({ ...cx, notify: () => n++ });
-  await settle();
-  return n;
-}
-
 test("UI: on start the entries of views the settings file no longer has are dropped; a saved state of another form of the view is not drawn; the other views' saved states come after the first draw; one too large to save drops the one before and says so in herdr's log and beside the view's age, drawn once as it comes and once as it goes, until a read is saved", async () => {
   const at = realNow() - MIN;
   logged.length = 0;
@@ -17976,7 +17967,7 @@ test("UI: on start the entries of views the settings file no longer has are drop
   const save = cx.later.length;
   await host.answer("gh", ok(JSON.stringify(huge)));
   assert.equal(st().data.shape, "board", "drawn");
-  assert.equal(await fireCounted(cx, save), 1, "one draw for the line");
+  assert.equal(await cx.fireOne(cx.later[save]), 1, "one draw for the line");
   await cx.fire();
   assert.equal(memory.has(board.savedKey(MINE)), false, "not saved, and the older entry gone");
   assert.ok(logged.includes(`board: ${board.savedKey(MINE)} not saved: more than ${board.SAVED_MAX} bytes`), logged.join("\n"));
@@ -17988,7 +17979,7 @@ test("UI: on start the entries of views the settings file no longer has are drop
     await press(b, cx, "r");
     const queued = cx.later.length;
     await host.answer("gh", ok(fixture("github-board.json")), isMineCall);
-    const draws = await fireCounted(cx, queued);
+    const draws = await cx.fireOne(cx.later[queued]);
     await cx.fire();
     return draws;
   };
