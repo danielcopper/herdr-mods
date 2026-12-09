@@ -4,13 +4,15 @@ import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { Stopper } from "./stopper.js";
 import { LINE_SIZE, arrowUp, dot, drawLine, statusLine, stopSquare } from "./look.js";
-import { iconButton } from "../../lib/button.js";
+import { ICON_BUTTON, iconButton } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
 export const FIELD_ROWS = 8;
 export const FIELD_SIZE = 14;
 export const LOCKED_OPACITY = 0.45;
-export const LOCKED_HEIGHT = 44;
+export const FIELD_PY = 8;
+export const FIELD_BORDER = 1;
+export const LOCKED_HEIGHT = ICON_BUTTON + 2 * (FIELD_PY + FIELD_BORDER);
 export const FIELD_CONTEXT = "CampfireField";
 export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
@@ -182,14 +184,18 @@ export class Field {
     cx.notify();
   }
 
+  empty() {
+    return this.input.value().trim() === "";
+  }
+
   taken(cx, more = false) {
-    const text = this.input.value();
-    if (text.trim() === "" && !more) return null;
+    if (this.empty() && !more) return null;
     if (!this.chat.canSend()) {
       this.setProblem(FIELD_TEXT.failed(FIELD_TEXT.notConnected));
       cx.notify();
       return null;
     }
+    const text = this.input.value();
     this.recalled = null;
     this.setText("");
     return text;
@@ -373,11 +379,10 @@ export class Field {
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
-    const sendAction = this.input.value().trim() === "" ? null : (cx) => this.send(LANES.steer, cx);
     const control = stops
       ? iconButton(t, "campfire-stop", stopSquare(t), false, (cx) => this.stop(cx), FIELD_TEXT.stop)
-      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, sendAction, FIELD_TEXT.send);
-    const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(8).rounded(10).border(1)
+      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, (cx) => this.send(LANES.steer, cx), FIELD_TEXT.send, { disabled: this.empty() });
+    const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(FIELD_PY).rounded(10).border(FIELD_BORDER)
       .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface).when(locked, (el) => el.min_h(LOCKED_HEIGHT))
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {

@@ -329,7 +329,8 @@ export const statusLine = (look, { id, text, state = "failed", fill = true }) =>
 export const ICON_BUTTON = 26;
 export const OFF_OPACITY = 0.3;
 
-const clickable = (el, id, action) => el.id(id).rounded(6).text_size(12).cursor_pointer().on_click((_e, cx) => action(cx));
+const framed = (el, id) => el.id(id).rounded(6);
+const clickable = (el, id, action) => framed(el, id).text_size(12).cursor_pointer().on_click((_e, cx) => action(cx));
 
 // A button; `primary` is the solid one. A disabled one ignores clicks.
 export function button(t, id, label, primary, action, { disabled = false } = {}) {
@@ -346,10 +347,10 @@ export function button(t, id, label, primary, action, { disabled = false } = {})
     .child(label);
 }
 
-export function iconButton(t, id, icon, primary, action, label) {
+export function iconButton(t, id, icon, primary, action, label, { disabled = false } = {}) {
   const el = h_flex().flex_none().w(ICON_BUTTON).h(ICON_BUTTON).justify_center().items_center()
     .bg(primary ? t.foreground : t.raised).accessibility_label(label).child(icon);
-  return action ? clickable(el, id, action).hover((s) => s.opacity(0.85)) : el.id(id).rounded(6).opacity(OFF_OPACITY);
+  return disabled ? framed(el, id).opacity(OFF_OPACITY) : clickable(el, id, action).hover((s) => s.opacity(0.85));
 }
 
 // ==== lib/enter.js ====
@@ -401,7 +402,9 @@ export function enterFallback(input, { rebind, enter, enterNow = null, rebound, 
 export const FIELD_ROWS = 8;
 export const FIELD_SIZE = 14;
 export const LOCKED_OPACITY = 0.45;
-export const LOCKED_HEIGHT = 44;
+export const FIELD_PY = 8;
+export const FIELD_BORDER = 1;
+export const LOCKED_HEIGHT = ICON_BUTTON + 2 * (FIELD_PY + FIELD_BORDER);
 export const FIELD_CONTEXT = "CampfireField";
 export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
@@ -573,14 +576,18 @@ export class Field {
     cx.notify();
   }
 
+  empty() {
+    return this.input.value().trim() === "";
+  }
+
   taken(cx, more = false) {
-    const text = this.input.value();
-    if (text.trim() === "" && !more) return null;
+    if (this.empty() && !more) return null;
     if (!this.chat.canSend()) {
       this.setProblem(FIELD_TEXT.failed(FIELD_TEXT.notConnected));
       cx.notify();
       return null;
     }
+    const text = this.input.value();
     this.recalled = null;
     this.setText("");
     return text;
@@ -764,11 +771,10 @@ export class Field {
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
-    const sendAction = this.input.value().trim() === "" ? null : (cx) => this.send(LANES.steer, cx);
     const control = stops
       ? iconButton(t, "campfire-stop", stopSquare(t), false, (cx) => this.stop(cx), FIELD_TEXT.stop)
-      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, sendAction, FIELD_TEXT.send);
-    const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(8).rounded(10).border(1)
+      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, (cx) => this.send(LANES.steer, cx), FIELD_TEXT.send, { disabled: this.empty() });
+    const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(FIELD_PY).rounded(10).border(FIELD_BORDER)
       .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface).when(locked, (el) => el.min_h(LOCKED_HEIGHT))
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {
