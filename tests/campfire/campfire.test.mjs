@@ -3047,6 +3047,13 @@ function segmentsOf({ commands }) {
   }
   return segments;
 }
+// The centre of an SVG arc_to (rotation 0) from `from`, as SVG's implementation notes find it.
+function arcCentre([x1, y1], [rx, , , large, sweep, x2, y2]) {
+  const [hx, hy] = [(x1 - x2) / 2, (y1 - y2) / 2];
+  const k = (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, (rx ** 4 - rx ** 2 * (hx ** 2 + hy ** 2)) / (rx ** 2 * (hx ** 2 + hy ** 2))));
+  return [k * hy + (x1 + x2) / 2, -k * hx + (y1 + y2) / 2];
+}
+
 test("the text field is one line with its control beside the text inside its frame, at the bottom right as the text grows: an arrow pointing up in the solid look sends, dimmed and taking no click while the field holds no text", async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   const field = () => byId(view.render(), "campfire-field");
@@ -3090,6 +3097,28 @@ test("while an answer runs, the field's control is a square in the working colou
   assert.deepEqual(stop.with.accessibility_label, [chat.FIELD_TEXT.stop]);
   const square = stop.kids[0];
   assert.deepEqual([square.with.w, square.with.h, square.with.rounded, square.with.bg, square.with.loop], [[chat.STOP_SQUARE], [chat.STOP_SQUARE], [2], [DARK.working], ["opacity", chat.PULSE]]);
+});
+
+test("an approval's stripe follows the card's rounded corners: its two ends are drawn inside the corners' curve, its middle between them", async () => {
+  const { view } = await liveChat({}, APPROVALS.open);
+  const box = approvalBox(view);
+  const radius = box.with.rounded[0] - box.with.border[0];
+  const parts = box.kids.filter((e) => e.with?.absolute && e.with.w?.[0] === chat.STRIPE);
+  const ends = parts.filter((e) => e.kind === "path");
+  const middle = parts.filter((e) => e.kind !== "path");
+  assert.deepEqual([ends.length, middle.length], [2, 1]);
+  assert.deepEqual([middle[0].with.top, middle[0].with.bottom, middle[0].with.left, middle[0].with.bg], [[radius], [radius], [0], [DARK.blocked]]);
+  for (const [end, centre] of [[ends.find((e) => e.with.top), [radius, radius]], [ends.find((e) => e.with.bottom), [radius, 0]]]) {
+    assert.deepEqual([end.with.left, end.with.h, end.path.fill, end.paint], [[0], [radius], true, DARK.blocked]);
+    const segments = segmentsOf(end.path);
+    const inside = ([x, y]) => x >= 0 && x <= chat.STRIPE && y >= 0 && y <= radius && (x - centre[0]) ** 2 + (y - centre[1]) ** 2 <= radius ** 2 + 1e-6;
+    assert.ok(segments.every(([a, b]) => inside(a) && inside(b)), "every point inside the corner's curve");
+    const arcs = segments.filter(([, , name]) => name === "arc_to");
+    assert.equal(arcs.length, 1);
+    const [[from, , , args]] = arcs;
+    assert.deepEqual([args[0], args[1]], [radius, radius]);
+    assert.deepEqual(arcCentre(from, args).map((n) => Math.round(n * 1000) / 1000), centre, "the end's edge is the corner's own curve");
+  }
 });
 
 test('an approval is a card: its head names it "Anfrage", its tool and its place among several; its command stands in the terminal font; each answer shows its number as a key', async () => {

@@ -42,6 +42,17 @@ export function arrowUp(color) {
 
 export const stopSquare = (t) => div().flex_none().w(STOP_SQUARE).h(STOP_SQUARE).rounded(2).bg(t.working).loop("opacity", PULSE);
 
+// gpui clips overflow to a rectangle, not to rounded corners: a stripe at a rounded edge draws its two ends as paths.
+export function edgeStripe(color, radius) {
+  const inset = radius - Math.sqrt(radius ** 2 - (radius - STRIPE) ** 2);
+  const end = (path) => window.paint_path(path.close().build(), color).absolute().left(0).w(STRIPE).h(radius);
+  return [
+    div().absolute().top(radius).bottom(radius).left(0).w(STRIPE).bg(color),
+    end(PathBuilder.fill().move_to(0, radius).line_to(STRIPE, radius).line_to(STRIPE, inset).arc_to(radius, radius, 0, false, false, 0, radius)).top(0),
+    end(PathBuilder.fill().move_to(0, 0).line_to(STRIPE, 0).line_to(STRIPE, radius - inset).arc_to(radius, radius, 0, false, true, 0, 0)).bottom(0),
+  ];
+}
+
 export const chevron = (t, open) => div().text_size(10).text_color(t.dim).child(open ? "▾" : "▸");
 
 // A status text's name wraps (`wraps`): it says why, and a cut would lose it.

@@ -279,6 +279,17 @@ export function arrowUp(color) {
 
 export const stopSquare = (t) => div().flex_none().w(STOP_SQUARE).h(STOP_SQUARE).rounded(2).bg(t.working).loop("opacity", PULSE);
 
+// gpui clips overflow to a rectangle, not to rounded corners: a stripe at a rounded edge draws its two ends as paths.
+export function edgeStripe(color, radius) {
+  const inset = radius - Math.sqrt(radius ** 2 - (radius - STRIPE) ** 2);
+  const end = (path) => window.paint_path(path.close().build(), color).absolute().left(0).w(STRIPE).h(radius);
+  return [
+    div().absolute().top(radius).bottom(radius).left(0).w(STRIPE).bg(color),
+    end(PathBuilder.fill().move_to(0, radius).line_to(STRIPE, radius).line_to(STRIPE, inset).arc_to(radius, radius, 0, false, false, 0, radius)).top(0),
+    end(PathBuilder.fill().move_to(0, 0).line_to(STRIPE, 0).line_to(STRIPE, radius - inset).arc_to(radius, radius, 0, false, true, 0, 0)).bottom(0),
+  ];
+}
+
 export const chevron = (t, open) => div().text_size(10).text_color(t.dim).child(open ? "▾" : "▸");
 
 // A status text's name wraps (`wraps`): it says why, and a cut would lose it.
@@ -780,6 +791,7 @@ export const APPROVAL_TEXT = {
 // A key meant for the field, or for the request before, must not answer the one that just came.
 export const APPROVAL_ARM_MS = 500;
 export const APPROVAL_INPUT_HEIGHT = 240;
+export const CARD_RADIUS = 10;
 const MOVES = { up: -1, down: 1, k: -1, j: 1 };
 const CONTROL_MOVES = { p: -1, n: 1, k: -1, j: 1 };
 
@@ -904,9 +916,9 @@ export class Approvals {
       .child(div().flex_none().text_size(11).font_semibold().text_color(blockedText(t)).child(APPROVAL_TEXT.label))
       .child(div().flex_1().min_w(0).font_family(mono).text_size(11.5).text_color(t.muted).child(asker))
       .when(count > 1, (el) => el.child(div().flex_none().font_family(mono).text_size(11.5).text_color(t.dim).child(APPROVAL_TEXT.place(1, count))));
-    const box = v_flex().id("campfire-approval").relative().overflow_hidden().w_full().gap(9).pl(14 + STRIPE + 1).pr(14).pt(13).pb(12).rounded(10).border(1).border_color(t.border).bg(ground)
+    const box = v_flex().id("campfire-approval").relative().overflow_hidden().w_full().gap(9).pl(14 + STRIPE + 1).pr(14).pt(13).pb(12).rounded(CARD_RADIUS).border(1).border_color(t.border).bg(ground)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
-      .child(div().absolute().top(0).bottom(0).left(0).w(STRIPE).bg(t.blocked))
+      .children(edgeStripe(t.blocked, CARD_RADIUS - 1))
       .child(head)
       .child(div().relative().w_full().child(input).child(Scrollbar.vertical(inputId).absolute().inset_0()))
       .child(div().id("campfire-approval-question").text_size(14).font_medium().line_height("21px").text_color(t.foreground).child(APPROVAL_TEXT.question))
