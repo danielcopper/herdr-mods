@@ -970,7 +970,7 @@ test("a change of the settings file shows at the next watch", async () => {
   assert.deepEqual(shown(live.view), [...SAVED_SHOWN, ANSWERED]);
 });
 
-test("the chat names a problem of its settings file in a line below the conversation, and thinking folds as by default", async () => {
+test("the chat names a problem of its settings file in a line below the conversation, and thinking folds as by default, three seconds after it ends", async () => {
   const name = "~/.config/herdr-app/campfire/settings.json";
   const cases = [
     ['{"thinking":"open"}', `„thinking“ in ${name} ist "open", nicht "shown", "folds" oder "hidden"; es gilt "folds"`],
@@ -985,6 +985,7 @@ test("the chat names a problem of its settings file in a line below the conversa
   for (const [settingsText, problem] of cases) {
     const live = await liveChat({ settingsText });
     await polled(live, LIVE_ANSWER.served.written);
+    assert.deepEqual(live.cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [3000], String(settingsText));
     await live.cx.fire();
     const said = textOf(byId(live.view.render(), "campfire-settings"));
     if (problem instanceof RegExp) assert.match(said, problem);
