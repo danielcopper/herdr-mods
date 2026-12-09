@@ -2826,7 +2826,7 @@ test("a bubble stands at the left on raised, with a stripe in copper's blue at i
   assert.ok(find(row, (e) => e.calls.some(([p]) => p === "justify_start")));
   assert.deepEqual([bubble.with.bg, bubble.with.rounded, bubble.with.pl, bubble.with.pr], [[DARK.raised], [8], [14 + chat.STRIPE], [14]]);
   const stripe = stripeIn(bubble);
-  assert.deepEqual([stripe.with.bg, stripe.with.left, stripe.with.right, stripe.with.top, stripe.with.bottom], [[DARK["copper-blue"]], [0], undefined, [0], [0]]);
+  assert.deepEqual([stripe.with.bg, stripe.with.left, stripe.with.right], [[DARK["copper-blue"]], [0], undefined]);
   assert.equal(chat.CHAT_DEFAULTS.bubbleSide, "left");
 });
 
@@ -3099,25 +3099,39 @@ test("while an answer runs, the field's control is a square in the working colou
   assert.deepEqual([square.with.w, square.with.h, square.with.rounded, square.with.bg, square.with.loop], [[chat.STOP_SQUARE], [chat.STOP_SQUARE], [2], [DARK.working], ["opacity", chat.PULSE]]);
 });
 
-test("an approval's stripe follows the card's rounded corners: its two ends are drawn inside the corners' curve, its middle between them", async () => {
-  const { view } = await liveChat({}, APPROVALS.open);
-  const box = approvalBox(view);
-  const radius = box.with.rounded[0] - box.with.border[0];
+// A stripe at `side` of `box`, whose corners inside its border have `radius`: its two ends drawn inside the corners' curve, its middle between them.
+function assertStripeFollowsCorners(box, radius, color, side) {
   const parts = box.kids.filter((e) => e.with?.absolute && e.with.w?.[0] === chat.STRIPE);
   const ends = parts.filter((e) => e.kind === "path");
   const middle = parts.filter((e) => e.kind !== "path");
-  assert.deepEqual([ends.length, middle.length], [2, 1]);
-  assert.deepEqual([middle[0].with.top, middle[0].with.bottom, middle[0].with.left, middle[0].with.bg], [[radius], [radius], [0], [DARK.blocked]]);
-  for (const [end, centre] of [[ends.find((e) => e.with.top), [radius, radius]], [ends.find((e) => e.with.bottom), [radius, 0]]]) {
-    assert.deepEqual([end.with.left, end.with.h, end.path.fill, end.paint], [[0], [radius], true, DARK.blocked]);
+  const other = side === "left" ? "right" : "left";
+  assert.deepEqual([ends.length, middle.length], [2, 1], side);
+  assert.deepEqual([middle[0].with.top, middle[0].with.bottom, middle[0].with[side], middle[0].with[other], middle[0].with.bg], [[radius], [radius], [0], undefined, [color]], side);
+  const centreX = side === "left" ? radius : chat.STRIPE - radius;
+  for (const [end, centre] of [[ends.find((e) => e.with.top), [centreX, radius]], [ends.find((e) => e.with.bottom), [centreX, 0]]]) {
+    assert.deepEqual([end.with[side], end.with[other], end.with.h, end.path.fill, end.paint], [[0], undefined, [radius], true, color], side);
     const segments = segmentsOf(end.path);
     const inside = ([x, y]) => x >= 0 && x <= chat.STRIPE && y >= 0 && y <= radius && (x - centre[0]) ** 2 + (y - centre[1]) ** 2 <= radius ** 2 + 1e-6;
-    assert.ok(segments.every(([a, b]) => inside(a) && inside(b)), "every point inside the corner's curve");
+    assert.ok(segments.every(([a, b]) => inside(a) && inside(b)), `every point inside the corner's curve, ${side}`);
     const arcs = segments.filter(([, , name]) => name === "arc_to");
     assert.equal(arcs.length, 1);
     const [[from, , , args]] = arcs;
     assert.deepEqual([args[0], args[1]], [radius, radius]);
-    assert.deepEqual(arcCentre(from, args).map((n) => Math.round(n * 1000) / 1000), centre, "the end's edge is the corner's own curve");
+    assert.deepEqual(arcCentre(from, args).map((n) => Math.round(n * 1000) / 1000), centre, `the end's edge is the corner's own curve, ${side}`);
+  }
+}
+
+test("an approval's stripe follows the card's rounded corners: its two ends are drawn inside the corners' curve, its middle between them", async () => {
+  const { view } = await liveChat({}, APPROVALS.open);
+  const box = approvalBox(view);
+  assertStripeFollowsCorners(box, box.with.rounded[0] - box.with.border[0], DARK.blocked, "left");
+});
+
+test("a bubble's stripe follows the bubble's rounded corners as an approval's does, at the left or with \"bubbleSide\": \"right\" at the right", async () => {
+  for (const bubbleSide of ["left", "right"]) {
+    const { view } = await loadedChat({ settingsText: JSON.stringify({ bubbleSide }) });
+    const bubble = bubbleIn(drawnRow(view, "u1"));
+    assertStripeFollowsCorners(bubble, bubble.with.rounded[0], DARK["copper-blue"], bubbleSide);
   }
 });
 

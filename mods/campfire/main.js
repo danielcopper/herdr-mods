@@ -280,13 +280,16 @@ export function arrowUp(color) {
 export const stopSquare = (t) => div().flex_none().w(STOP_SQUARE).h(STOP_SQUARE).rounded(2).bg(t.working).loop("opacity", PULSE);
 
 // gpui clips overflow to a rectangle, not to rounded corners: a stripe at a rounded edge draws its two ends as paths.
-export function edgeStripe(color, radius) {
+export function edgeStripe(color, radius, side = "left") {
   const inset = radius - Math.sqrt(radius ** 2 - (radius - STRIPE) ** 2);
-  const end = (path) => window.paint_path(path.close().build(), color).absolute().left(0).w(STRIPE).h(radius);
+  const right = side === "right";
+  const x = (n) => (right ? STRIPE - n : n);
+  const placed = (el) => (right ? el.right(0) : el.left(0)).absolute().w(STRIPE);
+  const end = (path) => placed(window.paint_path(path.close().build(), color)).h(radius);
   return [
-    div().absolute().top(radius).bottom(radius).left(0).w(STRIPE).bg(color),
-    end(PathBuilder.fill().move_to(0, radius).line_to(STRIPE, radius).line_to(STRIPE, inset).arc_to(radius, radius, 0, false, false, 0, radius)).top(0),
-    end(PathBuilder.fill().move_to(0, 0).line_to(STRIPE, 0).line_to(STRIPE, radius - inset).arc_to(radius, radius, 0, false, true, 0, 0)).bottom(0),
+    placed(div()).top(radius).bottom(radius).bg(color),
+    end(PathBuilder.fill().move_to(x(0), radius).line_to(x(STRIPE), radius).line_to(x(STRIPE), inset).arc_to(radius, radius, 0, false, right, x(0), radius)).top(0),
+    end(PathBuilder.fill().move_to(x(0), 0).line_to(x(STRIPE), 0).line_to(x(STRIPE), radius - inset).arc_to(radius, radius, 0, false, !right, x(0), 0)).bottom(0),
   ];
 }
 
@@ -1761,6 +1764,7 @@ export function shownDescription(text, format) {
 // ==== src/campfire/rows.js ====
 
 export const BUBBLE_WIDTH = 560;
+export const BUBBLE_RADIUS = 8;
 export const BUBBLE_SIZE = 14;
 export const BUBBLE_LINE = 21;
 export const COMMAND_SIZE = 12.5;
@@ -1804,11 +1808,9 @@ export function drawWorking({ t, mono }) {
 const filledBubble = (el, { t, bubbleTone: tone }, right) =>
   el.px(14).rounded(12).bg(bubbleFill(t, tone)).map((b) => (right ? b.rounded_br(4) : b.rounded_bl(4)));
 
-function stripedBubble(el, { t, bubbleTone: tone }, right) {
-  const stripe = div().absolute().top(0).bottom(0).w(STRIPE).bg(bubbleTone(t, tone));
-  return el.rounded(8).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
-    .child(right ? stripe.right(0) : stripe.left(0));
-}
+const stripedBubble = (el, { t, bubbleTone: tone }, right) =>
+  el.rounded(BUBBLE_RADIUS).bg(t.raised).pl(right ? 14 : 14 + STRIPE).pr(right ? 14 + STRIPE : 14)
+    .children(edgeStripe(bubbleTone(t, tone), BUBBLE_RADIUS, right ? "right" : "left"));
 
 function drawBubble(row, look) {
   const { t } = look;
