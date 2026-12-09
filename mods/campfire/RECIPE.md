@@ -29,7 +29,8 @@ campfire is in beta: what it shows and how it behaves may still change between r
 - What is said (your messages and the answers) stands in the UI typeface; what is done (a thinking's line, the working
   line, a queued message's "Wartet") in herdr's terminal font, smaller. Colour means state, in herdr's colors: working
   for what runs, blocked for a request, the accent for the selected answer; a finished thinking is grey. Only the text
-  field and a request have a border; only the dot of a running thinking and of "Stop" pulse, beside the fire.
+  field and a request have a border; only the dot of a running thinking and the square that stops an answer pulse,
+  beside the fire.
 - A thinking as a line: a pulsing dot and "Denkt …" with its text below while it lasts, then "▸ Gedacht" with its
   duration at the right ("9 s"): folded to that line by default or open ("▾") as the settings file says, or never shown
   with "hidden"; a click opens a folded one and folds an open one. Claude Code sends a thinking's text only where its
@@ -42,19 +43,20 @@ campfire is in beta: what it shows and how it behaves may still change between r
 - Without campfire-claude's reports (an older campfire-claude, or none reached the helper process), a line at the bottom
   says that live updates are missing; the chat then shows the saved conversation as it changes.
 - Below the conversation the text field, framed, its frame stronger while it has the keyboard, "Nachricht an Claude
-  Code" while it is empty, with "Senden" in its foot, or "Stop" with a pulsing dot while an answer runs, also while the
-  session waits on you (a permission prompt, a question), and while herdr reports the terminal working or waiting on you
-  with no answer running (a question from a Code Mode script that outlived its turn). It grows with its text up to 8
-  lines, then scrolls. A message sent shows as your bubble at once. One queued stands above the field as a line,
-  "Wartet" with its first line, until the session takes it, then as your bubble; one that could not be sent stands there
-  as "Nicht gesendet:" with the reason. Each offers "Jetzt senden", "Zurück ins Feld" (its text back into the field,
-  before what the field holds) and "Verwerfen". Without campfire-claude's reports the field sends nothing and says so
-  above it. The chat offers only what the helper process names in its capabilities: a helper that names none gets no
-  field and no "Stop".
+  Code" while it is empty, one line high with its control at its right inside the frame: an arrow that sends, dimmed and
+  taking no click while the field holds no text, or a square in the working color that pulses and stops while an answer
+  runs, also while the session waits on you (a permission prompt, a question), and while herdr reports the terminal
+  working or waiting on you with no answer running (a question from a Code Mode script that outlived its turn). It grows
+  with its text up to 8 lines, its control at the bottom right, then scrolls. A message sent shows as your bubble at
+  once. One queued stands above the field as a line, "Wartet" with its first line, until the session takes it, then as
+  your bubble; one that could not be sent stands there as "Nicht gesendet:" with the reason. Each offers "Jetzt senden",
+  "Zurück ins Feld" (its text back into the field, before what the field holds) and "Verwerfen". Without
+  campfire-claude's reports the field sends nothing and says so above it. The chat offers only what the helper process
+  names in its capabilities: a helper that names none gets no field and no square that stops.
 - While an approval (a permission request of the session) is open, it stands above the text field as a card with a
   stripe in the blocked color, "Anfrage", the tool, all the call would do (its command, and each other field under its
   name, on the theme's canvas, its description as plain text) and its answers numbered, the oldest of several, and it
-  has the keyboard; the field is locked meanwhile: it offers no "Senden", and a held message no "Jetzt senden".
+  has the keyboard; the field is locked meanwhile: it offers no arrow, and a held message no "Jetzt senden".
 - The list opens at its newest row. It stays hidden until the rows near its end are measured, so it does not jump; after
   a change of width or zoom it stays shown, its rows at their last heights until they are measured anew.
 - Without a conversation a line in the middle says why, a ring before it, or a dot in the blocked color for a failure:
@@ -187,21 +189,21 @@ the theme's own on another. Orange and red are left out: they mean running and n
   terminal's conversation changes (`/clear`, `/resume`, a branch), campfire-claude sends the messages it holds to
   neither conversation: the new helper process serves them as returned, and the chat puts them back into the field and
   takes them back; a restart inside the process keeps them queued. When the terminal's helper process changes, a message
-  the old one had not taken or could not send goes back into the field too, not to the new one. "Stop" presses Escape in
-  the terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also while the session
-  waits on a question or a permission prompt, whose tool call then does not run, and a Code Mode script with the dialog
-  it raised. It presses only while herdr reports the terminal working or waiting on the person (`agents()`; where herdr
-  lists no agent for it, while the helper process says an answer runs), never idle or done, and once per press: the next
-  only a second after the last, whatever herdr reports meanwhile. Where herdr does not report the terminal idle within 3
-  seconds, a line above the field says the answer did not stop. Where `hc` fails, where the terminal is on another
-  machine, and where herdr reports it idle or done while the helper process still says an answer runs, campfire-claude
-  ends the conversation's running turn with `$.turn.abort` instead, never a sub-agent's; a stop that stops nothing shows
-  its reason above the field until the session is idle. Ctrl+Enter stops the same way; it sends its message once herdr
-  no longer reports the terminal working or waiting (where herdr lists no agent for it: once the helper process no
-  longer says an answer runs), or once campfire-claude has answered the `$.turn.abort`, or after the 3 seconds with the
-  line, or at once for a press within a second of the last; campfire-claude holds it until the session is idle anyway. A
-  message the person types in the terminal while an answer runs shows as their bubble too. A message from the field
-  expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's prompt.
+  the old one had not taken or could not send goes back into the field too, not to the new one. The square that stops
+  presses Escape in the terminal (`hc keys <terminal> esc`), the person's own Stop: it ends the running answer, also
+  while the session waits on a question or a permission prompt, whose tool call then does not run, and a Code Mode
+  script with the dialog it raised. It presses only while herdr reports the terminal working or waiting on the person
+  (`agents()`; where herdr lists no agent for it, while the helper process says an answer runs), never idle or done, and
+  once per press: the next only a second after the last, whatever herdr reports meanwhile. Where herdr does not report
+  the terminal idle within 3 seconds, a line above the field says the answer did not stop. Where `hc` fails, where the
+  terminal is on another machine, and where herdr reports it idle or done while the helper process still says an answer
+  runs, campfire-claude ends the conversation's running turn with `$.turn.abort` instead, never a sub-agent's; a stop
+  that stops nothing shows its reason above the field until the session is idle. Ctrl+Enter stops the same way; it sends
+  its message once herdr no longer reports the terminal working or waiting (where herdr lists no agent for it: once the
+  helper process no longer says an answer runs), or once campfire-claude has answered the `$.turn.abort`, or after the 3
+  seconds with the line, or at once for a press within a second of the last; campfire-claude holds it until the session
+  is idle anyway. A message the person types in the terminal while an answer runs shows as their bubble too. A message
+  from the field expands no `@` file mentions and no pasted images, and the terminal shows it as a plugin's prompt.
 - An approval (a permission request of the session) that campfire-claude holds stands above the text field, where the
   queued messages stand: the tool, and for a sub-agent's "vom Agenten" with the description of the Agent call that
   started it and its type, as the session lists its agents (its type alone where it does not), with "1 von 2" where
@@ -216,11 +218,12 @@ the theme's own on another. Orange and red are left out: they mean running and n
   it comes, or once the one before was answered), or a key held down, does nothing, and a click answers at once. While
   it is open it has the keyboard, after the answer the keyboard goes back to the field (or to the next approval), and
   the field is locked as a whole, as the terminal takes no message while its dialog is open: its own text goes nowhere,
-  it offers no "Senden", and a held message offers no "Jetzt senden"; "Zurück ins Feld", "Verwerfen" and "Stop" still
-  stand. A refusal of the conversation's own request stops the running answer (`deny` with `interrupt`); a refused
-  sub-agent's request lets the agent go on (`deny`). The chat sends `POST /reply` with the choice `once`, `always` or
-  `reject`; a reply the helper refuses, as for an approval the terminal answered meanwhile, shows its reason above the
-  field until that approval leaves. Only a helper that names `reply` among its capabilities gets approvals drawn.
+  it offers no arrow, and a held message offers no "Jetzt senden"; "Zurück ins Feld", "Verwerfen" and the square that
+  stops still stand. A refusal of the conversation's own request stops the running answer (`deny` with `interrupt`); a
+  refused sub-agent's request lets the agent go on (`deny`). The chat sends `POST /reply` with the choice `once`,
+  `always` or `reject`; a reply the helper refuses, as for an approval the terminal answered meanwhile, shows its reason
+  above the field until that approval leaves. Only a helper that names `reply` among its capabilities gets approvals
+  drawn.
 - campfire-claude holds the conversation's own permission requests (`classic.PermissionRequest`) whenever a helper
   process is reachable and its reports get through; with none it passes the request to the terminal at once. The
   terminal's dialog stays open meanwhile, and whichever answers first wins: when the session stops waiting on the
@@ -253,14 +256,15 @@ the theme's own on another. Orange and red are left out: they mean running and n
   (`{ "place": "none", "title": "Chat", "focusable": true, "overlay": { "kind": "popup", "width": 1, "height": 1, "frame": "none" } }`)
   and `fire.gif`.
 - The default export is a `View` drawn with gpui-kit and gpui-base elements: a `v_virtual_list` whose row heights are
-  measured off screen, `TextView.markdown` for the answers, `image` for the fire, `Textarea` for the text field with its
-  keys bound by `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`,
-  `focused` (the overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `agents`
-  (whether its terminal works, for "Stop"), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
+  measured off screen, `TextView.markdown` for the answers, `image` for the fire, `window.paint_path` with `PathBuilder`
+  for the arrow that sends and the ends of an approval's stripe, `Textarea` for the text field with its keys bound by
+  `bind_keys`; the overlay copy draws an empty `div`. `herdr` functions: `terminals`, `panes`, `spaces`, `focused` (the
+  overlay copy, a chat after it hid a pane, and whether the chat's pane has the keyboard), `agents` (whether its
+  terminal works, for the square that stops), `props`, `settings` (the zoom), `theme`, `appHome`, `home`, `readTextFile`
   (the settings file), the clipboard (`cx.write_to_clipboard`, what Ctrl+X cuts in the field), `exec` and `hc` (below,
-  and `hc keys <terminal> esc` for "Stop"), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`, `closeOverlay`,
-  `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`). `settings` names herdr's
-  terminal font too, which the chat draws what is done in (`lib/fonts.js`, as lasso).
+  and `hc keys <terminal> esc` to stop an answer), `run` (`pane.focus`, `pane.split`, `pane.close`), `notify`,
+  `closeOverlay`, `checking` (no layout writes while `herdr-app check` loads it) and `nextCommand` (`focus`). `settings`
+  names herdr's terminal font too, which the chat draws what is done in (`lib/fonts.js`, as lasso).
 - Programs: `sh -c 'printf … | hc connect'` with `exec`, for `doc.get` and `doc.set` of the layout document
   (`hc connect` takes its requests on stdin, which `exec` does not give), and `hc label` for `campfire.chat` and
   `campfire.paired`. Network: `fetch` to `127.0.0.1` only. Files: the settings file, read only.
@@ -313,7 +317,7 @@ the theme's own on another. Orange and red are left out: they mean running and n
   put it.
 - `$.turn.abort` cancels the turn but leaves a Code Mode script that runs on beyond it (its call returns a receipt
   early, `keptByTurnAbort` in Claude Code 2.1.337's mod types), and the question or permission prompt that script raises
-  later; Escape ends both, hence "Stop" as a key. `run("terminal.send_key")` needs a view of the terminal, which the
+  later; Escape ends both, hence a key to stop. `run("terminal.send_key")` needs a view of the terminal, which the
   hidden half of a pair lacks; `hc interrupt` also presses Escape at an idle prompt and calls that stopped.
 - At an idle prompt one Escape does nothing visible, but a second within about half a second opens Rewind or clears the
   typed prompt: hence no Escape while herdr reports the terminal idle or done, and never two in a row from the chat. A
@@ -352,9 +356,9 @@ the theme's own on another. Orange and red are left out: they mean running and n
   hidden is whole in the terminal afterwards.
 - A message with several lines, quotes and special characters, sent from the text field, arrives unchanged in a real
   session; one sent with Enter while the session works reaches the running answer; one sent with Ctrl+X, then Enter, or
-  Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer;
-  "Stop" ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter stops the
-  answer and sends the queued messages and the field's text as one.
+  Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer; The
+  square that stops ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter
+  stops the answer and sends the queued messages and the field's text as one.
 - herdr's leader key and pane switching work while the text field has the keyboard.
 - An approval answered in the chat closes the terminal's dialog in a real session, and one answered in the terminal
   clears the chat.
@@ -363,7 +367,8 @@ the theme's own on another. Orange and red are left out: they mean running and n
 - A long input of an approval scrolls in its area with the mouse wheel and the trackpad in a running herdr.
 - The chat's look in a running herdr, in copper-dark, copper-light and a theme without copper's colors: the bubble in
   each of its settings, an answer's text with its line height, a thinking's line and the working line in the terminal
-  font, the dot of a running thinking and of "Stop" pulsing, a queued message as a line, the text field's frame, a
-  request as a card with its command, and each other field under its name, on the theme's canvas, its description as
-  plain text, and "Schon an Claude Code gesendet." with a ring.
+  font, the dot of a running thinking and the square that stops pulsing, a queued message as a line, the text field's
+  frame, one line high with the arrow beside its text (dimmed while the field is empty, at the bottom right with several
+  lines), a request as a card whose stripe follows its rounded corners, with its command, and each other field under its
+  name, on the theme's canvas, its description as plain text, and "Schon an Claude Code gesendet." with a ring.
 - `mise run test` passes against `mods/campfire/main.js` and `src/campfire/main.js`.

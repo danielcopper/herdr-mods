@@ -1,7 +1,7 @@
 ---
 status: accepted
 decided: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 
 # The chat's look: two registers, two surfaces, colour for state
@@ -31,8 +31,8 @@ for the same reason: their name says which tool it is.
 A border marks what the person acts on: the text field, an approval, a floating list, the selected answer. Content takes
 fills, never borders, so a frame always means that the keyboard or a click goes there.
 
-Motion means the session is alive: the fire, a pulsing dot on a running thinking, step, agent or command and in "Stop"
-while an answer runs, and text while it is written. Nothing else moves, and folding jumps.
+Motion means the session is alive: the fire, a pulsing dot on a running thinking, step, agent or command, the pulsing
+square that stops an answer while one runs, and text while it is written. Nothing else moves, and folding jumps.
 
 A bubble's side, its look (a stripe at its outer edge, or the whole bubble tinted) and its tone (copper's blue, violet,
 teal, green or yellow) are settings, as the only colour that is the person's own; orange and red are left out, since
