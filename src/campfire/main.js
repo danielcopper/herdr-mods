@@ -69,6 +69,7 @@ function utf8Bytes(text) {
   return bytes;
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
+const endedThinking = (rows) => rows.filter((row) => row.kind === "thinking" && row.ms !== undefined).map((row) => row.id);
 
 
 export default class Campfire extends View {
@@ -93,6 +94,8 @@ export default class Campfire extends View {
     this.live = NO_LIVE;
     this.polling = 0;
     this.flipped = new Set();
+    this.ended = new Set();
+    this.lingering = new Set();
     this.chosen = CHAT_DEFAULTS;
     this.settingsProblem = "";
     this.readingSettings = false;
@@ -270,6 +273,8 @@ export default class Campfire extends View {
     this.takeLive(live, cx, capabilities);
     this.polling = 0;
     this.flipped = new Set();
+    this.ended = new Set(endedThinking([...rows, ...live.rows]));
+    this.lingering = new Set();
     this.heights = {};
     this.lastHeight = {};
     this.drawn = {};
@@ -292,8 +297,21 @@ export default class Campfire extends View {
     this.version = version;
     this.live = live;
     this.takeRows();
+    this.lingerEnded(cx);
     this.keepAtEnd();
     cx.notify();
+  }
+
+  lingerEnded(cx) {
+    const fresh = endedThinking([...this.saved, ...this.live.rows]).filter((id) => !this.ended.has(id));
+    for (const id of fresh) this.ended.add(id);
+    const ms = this.chosen.thinkingFoldSeconds * 1000;
+    if (!fresh.length || this.chosen.thinking !== "folds" || ms <= 0) return;
+    const lingering = this.lingering;
+    for (const id of fresh) lingering.add(id);
+    cx.timer.after(ms, (cx) => {
+      if (fresh.filter((id) => lingering.delete(id)).length) cx.notify();
+    });
   }
 
   lost(reason, cx) {
@@ -338,12 +356,15 @@ export default class Campfire extends View {
   }
 
   folded(row) {
-    return this.foldable(row) && (this.chosen.thinking === "folds") !== this.flipped.has(row.id);
+    if (!this.foldable(row)) return false;
+    const folds = this.chosen.thinking === "folds" && !this.lingering.has(row.id);
+    return folds !== this.flipped.has(row.id);
   }
 
   toggle(id, cx) {
     const row = this.rows.find((r) => r.id === id);
     if (!this.foldable(row)) return;
+    if (this.chosen.thinking === "folds" && this.lingering.delete(id)) return cx.notify();
     if (this.flipped.has(id)) this.flipped.delete(id);
     else this.flipped.add(id);
     cx.notify();

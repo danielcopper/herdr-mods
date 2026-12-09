@@ -825,6 +825,7 @@ test("a growing answer shows its new text together with the height measured for 
   resized(view.render(), { width: 500, height: 800 }, cx);
   measureAll(view, cx, () => 40);
   await polled(live, writing("Ja: "));
+  await cx.fire();
   measureAll(view, cx, () => 40);
   const answer = () => [shown(view).at(-2), listOf(view.render()).sizes.at(-2)];
   assert.deepEqual(answer(), ["Ja: ", 40 + chat.ROW_GAP]);
@@ -852,12 +853,13 @@ test("a saved answer that takes the place of a live one still being measured sho
   assert.deepEqual(answer(), [ANSWERED, 66 + chat.ROW_GAP]);
 });
 
-test('a thinking streams open, then folds to one line with its duration, by default and with "folds"; a click opens it, another folds it again', async () => {
+test('a thinking streams open, then after its delay folds to one line with its duration, by default and with "folds"; a click opens it, another folds it again', async () => {
   for (const settingsText of [null, '{"thinking":"folds"}']) {
     const live = await liveChat({ settingsText });
     const { view, cx } = live;
     assert.deepEqual(shown(view).at(-2), "Denkt … | Ich lese erst die Funktion.");
     await polled(live, LIVE_ANSWER.served.writing);
+    await cx.fire();
     assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED]);
     const list = listOf(view.render());
     cx.call((own) => list.with.on_item_click[0]("thinking-1", own));
@@ -906,6 +908,44 @@ test('with "shown" a thinking stays open once it has ended; with "hidden" none s
   assert.deepEqual(shown(hidden.view), [...SAVED_SHOWN, ANSWERED]);
 });
 
+test('with "folds" a thinking that ends stays open for three seconds by default or the seconds "thinkingFoldSeconds" gives, then folds; one already ended when the chat loads is folded', async () => {
+  for (const [settingsText, ms] of [[null, 3000], ['{"thinkingFoldSeconds":5}', 5000], ['{"thinking":"folds","thinkingFoldSeconds":1.5}', 1500]]) {
+    const live = await liveChat({ settingsText });
+    const { view, cx } = live;
+    await polled(live, LIVE_ANSWER.served.writing);
+    assert.deepEqual(shown(view).slice(-4, -1), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED], String(settingsText));
+    assert.deepEqual(cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [ms], String(settingsText));
+    await cx.fire();
+    assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], String(settingsText));
+  }
+  const loaded = await liveChat({}, LIVE_ANSWER.served.written);
+  await polled(loaded, LIVE_ANSWER.served.written, false);
+  assert.deepEqual(shown(loaded.view).slice(-3), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], "ended before the chat loaded");
+  const atOnce = await liveChat({ settingsText: '{"thinkingFoldSeconds":0}' });
+  await polled(atOnce, LIVE_ANSWER.served.writing);
+  assert.deepEqual(shown(atOnce.view).slice(-4, -1), ["▸Gedacht3 s", "▸Gedacht9 s", ANSWERED], "0 folds it at once");
+});
+
+test("a click on a thinking while it stays open folds it at once, and it stays as the click left it", async () => {
+  const live = await liveChat();
+  const { view, cx } = live;
+  const click = (id) => cx.call((own) => listOf(view.render()).with.on_item_click[0](id, own));
+  await polled(live, LIVE_ANSWER.served.writing);
+  click("thinking-1");
+  assert.deepEqual(shown(view).slice(-4, -1), ["▸Gedacht3 s", "▾Gedacht9 s | Minuten fehlen noch.", ANSWERED]);
+  click("thinking-1");
+  await cx.fire();
+  assert.deepEqual(shown(view).slice(-4, -1), ["▾Gedacht3 s | Ich lese erst die Funktion.", "▸Gedacht9 s", ANSWERED]);
+});
+
+test('with "shown" or "hidden" a thinking that ends waits for no delay', async () => {
+  for (const settingsText of ['{"thinking":"shown"}', '{"thinking":"hidden"}']) {
+    const live = await liveChat({ settingsText });
+    await polled(live, LIVE_ANSWER.served.writing);
+    assert.deepEqual(live.cx.later.map((fn) => fn.ms).filter((n) => n > chat.LIVE_MS), [], settingsText);
+  }
+});
+
 test("a change of the settings file shows at the next watch", async () => {
   const live = await liveChat();
   await polled(live, LIVE_ANSWER.served.written);
@@ -918,6 +958,8 @@ test("the chat names a problem of its settings file in a line below the conversa
   const name = "~/.config/herdr-app/campfire/settings.json";
   const cases = [
     ['{"thinking":"open"}', `„thinking“ in ${name} ist "open", nicht "shown", "folds" oder "hidden"; es gilt "folds"`],
+    ['{"thinkingFoldSeconds":"3"}', `„thinkingFoldSeconds“ in ${name} ist "3", keine Zahl ab 0; es gilt 3`],
+    ['{"thinkingFoldSeconds":-1}', `„thinkingFoldSeconds“ in ${name} ist -1, keine Zahl ab 0; es gilt 3`],
     ["{", /ist kein gültiges JSON: /],
     ["[]", `${name}: Oben muss ein Objekt stehen`],
     [new Error("permission denied\nmore"), `${name} ließ sich nicht lesen: permission denied`],
@@ -925,6 +967,7 @@ test("the chat names a problem of its settings file in a line below the conversa
   for (const [settingsText, problem] of cases) {
     const live = await liveChat({ settingsText });
     await polled(live, LIVE_ANSWER.served.written);
+    await live.cx.fire();
     const said = textOf(byId(live.view.render(), "campfire-settings"));
     if (problem instanceof RegExp) assert.match(said, problem);
     else assert.equal(said, problem);
@@ -955,9 +998,10 @@ test("the working line with the fire stands below the newest row while the sessi
 test("while the session is busy the chat asks again after a short while; idle, at each watch", async () => {
   const live = await liveChat();
   const { cx, host } = live;
-  assert.deepEqual(cx.later.length, 1, "asks again soon");
+  const asks = () => cx.later.filter((fn) => fn.ms === chat.LIVE_MS).length;
+  assert.deepEqual(asks(), 1, "asks again soon");
   await polled(live, LIVE_ANSWER.served.written);
-  assert.deepEqual(cx.later.length, 0, "idle: no sooner than the next watch");
+  assert.deepEqual(asks(), 0, "idle: no sooner than the next watch");
   await cx.tick();
   assert.equal(host.calls.filter((c) => !c.done).length, 1);
 });
@@ -1011,6 +1055,7 @@ test("a click that opens or folds a thinking measures it again, and the list tak
   const live = await liveChat();
   const { view, cx } = live;
   await polled(live, LIVE_ANSWER.served.writing);
+  await cx.fire();
   measureAll(view, cx, () => 40);
   const sizeOf = (id) => {
     const list = listOf(view.render());
@@ -2920,6 +2965,7 @@ test("colour means state: a running thinking's dot is in working, the working li
   assert.deepEqual(nameIn(drawnRow(view, chat.WORKING_ID), chat.WORKING), [CAT.working]);
   live.host.colors = DARK;
   await polled(live, LIVE_ANSWER.served.writing);
+  await live.cx.fire();
   const done = drawnRow(view, "thinking-1");
   assert.deepEqual([dotIn(done), find(done, (e) => e.kids.includes("▸")).with.text_color], [null, [DARK.dim]]);
   assert.deepEqual(nameIn(done, chat.THOUGHT), [DARK.muted], "a finished thinking's name is not");
@@ -2985,6 +3031,7 @@ test("thinking, a queued message and the status texts draw as one line: a mark, 
   assert.deepEqual([textOf(detail), detail.with.truncate, detail.with.flex_1], [WAITING_MESSAGE.text.split("\n")[0], [], []]);
   assert.deepEqual([measure.with.ml_auto, measure.kids.map((k) => k.with.id[0])], [[], ["send", "take-back", "discard"].map((a) => `campfire-message-${WAITING_MESSAGE.id}-${a}`)]);
   await polled(live, LIVE_ANSWER.served.writing);
+  await live.cx.fire();
   const thought = find(drawnRow(view, "thinking-1"), (e) => e.kids.length === 3 && e.kids[0].with.w?.[0] === chat.MARK_WIDTH);
   assert.deepEqual(thought.kids.map(textOf), ["▸", chat.THOUGHT, "3 s"]);
   const empty = await openChat();

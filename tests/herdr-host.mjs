@@ -174,12 +174,12 @@ export function element(kind, lacks = []) {
 // (gpui-kit, crates/shell/src/scope.rs, StaleContext).
 export const STALE_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-// A fake cx; its timers run when a test calls fire(), tick() or look() (the
-// every-timers of `watchMs`, then what they queued), and a sleep ends when
-// it calls wake(). bind_keys records the bindings in `bound` and gives what
-// `bindKeys` (by default: how many it got) gives or throws; focus_handle
-// gives what `focusHandle` gives; write_to_clipboard keeps its text in
-// `clipboard`.
+// A fake cx; its timers, each with its ms, run when a test calls fire(),
+// tick() or look() (the every-timers of `watchMs`, then what they queued),
+// and a sleep ends when it calls wake(). bind_keys records the bindings in
+// `bound` and gives what `bindKeys` (by default: how many it got) gives or
+// throws; focus_handle gives what `focusHandle` gives; write_to_clipboard
+// keeps its text in `clipboard`.
 //
 // herdr's rule for a cx (gpui-kit, crates/shell/src/typings.rs,
 // AsyncContext; scope.rs, with_context): a handler (a key, a click, an
@@ -212,7 +212,7 @@ export function fakeCx({ bindKeys = (bindings) => bindings.length, focusHandle =
         return d.promise;
       }),
       timer: {
-        after: live((ms, fn) => cx.later.push(fn)),
+        after: live((ms, fn) => cx.later.push(Object.assign(fn, { ms }))),
         // A task whose cancel() takes it out of `every`.
         every: live((ms, fn) => {
           cx.every.push(Object.assign(fn, { ms }));
