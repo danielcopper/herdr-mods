@@ -368,7 +368,7 @@ the theme's own on another. Orange and red are left out: they mean running and n
   hidden is whole in the terminal afterwards.
 - A message with several lines, quotes and special characters, sent from the text field, arrives unchanged in a real
   session; one sent with Enter while the session works reaches the running answer; one sent with Ctrl+X, then Enter, or
-  Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer; The
+  Alt+Enter in a running herdr waits until the session is idle, and "Jetzt senden" puts it into the running answer; the
   square that stops ends the answer, also during a real permission prompt, whose tool call then does not run; Ctrl+Enter
   stops the answer and sends the queued messages and the field's text as one.
 - herdr's leader key and pane switching work while the text field has the keyboard.
