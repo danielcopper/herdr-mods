@@ -1846,6 +1846,54 @@ export function drawRow(row, prefix, folded, look) {
     .child(TextView.markdown(`${prefix}-${row.id}`, shownText(row)).selectable(true));
 }
 
+// ==== src/campfire/folds.js ====
+
+const endedThinking = (row) => row?.kind === "thinking" && row.ms !== undefined;
+const endedIds = (rows) => rows.filter(endedThinking).map((row) => row.id);
+
+export class ThinkingFolds {
+  constructor(chat) {
+    this.chat = chat;
+    this.reset([]);
+  }
+
+  reset(rows) {
+    this.flipped = new Set();
+    this.ended = new Set(endedIds(rows));
+    this.lingering = new Set();
+  }
+
+  lingerEnded(rows, cx) {
+    const fresh = endedIds(rows).filter((id) => !this.ended.has(id));
+    for (const id of fresh) this.ended.add(id);
+    const ms = this.chat.chosen.thinkingFoldSeconds * 1000;
+    if (!fresh.length || this.chat.chosen.thinking !== "folds" || ms <= 0) return;
+    const lingering = this.lingering;
+    for (const id of fresh) lingering.add(id);
+    cx.timer.after(ms, (cx) => {
+      if (fresh.filter((id) => lingering.delete(id)).length) cx.notify();
+    });
+  }
+
+  foldable(row) {
+    return endedThinking(row) && hasText(row);
+  }
+
+  folded(row) {
+    if (!this.foldable(row)) return false;
+    const folds = this.chat.chosen.thinking === "folds" && !this.lingering.has(row.id);
+    return folds !== this.flipped.has(row.id);
+  }
+
+  toggle(row, cx) {
+    if (!this.foldable(row)) return;
+    if (this.chat.chosen.thinking === "folds" && this.lingering.delete(row.id)) return cx.notify();
+    if (this.flipped.has(row.id)) this.flipped.delete(row.id);
+    else this.flipped.add(row.id);
+    cx.notify();
+  }
+}
+
 // ==== lib/settings.js ====
 
 // No import of herdr: scripts/check-private.mjs loads lasso's config.js, and
@@ -1988,7 +2036,6 @@ function utf8Bytes(text) {
   return bytes;
 }
 const parsesLate = (row) => row.kind !== "user" && utf8Bytes(shownText(row)) > SYNC_MARKDOWN_BYTES;
-const endedThinking = (rows) => rows.filter((row) => row.kind === "thinking" && row.ms !== undefined).map((row) => row.id);
 
 
 export default class Campfire extends View {
@@ -2012,9 +2059,7 @@ export default class Campfire extends View {
     this.version = null;
     this.live = NO_LIVE;
     this.polling = 0;
-    this.flipped = new Set();
-    this.ended = new Set();
-    this.lingering = new Set();
+    this.folds = new ThinkingFolds(this);
     this.chosen = CHAT_DEFAULTS;
     this.settingsProblem = "";
     this.readingSettings = false;
@@ -2191,9 +2236,7 @@ export default class Campfire extends View {
     this.live = live;
     this.takeLive(live, cx, capabilities);
     this.polling = 0;
-    this.flipped = new Set();
-    this.ended = new Set(endedThinking([...rows, ...live.rows]));
-    this.lingering = new Set();
+    this.folds.reset([...rows, ...live.rows]);
     this.heights = {};
     this.lastHeight = {};
     this.drawn = {};
@@ -2216,21 +2259,9 @@ export default class Campfire extends View {
     this.version = version;
     this.live = live;
     this.takeRows();
-    this.lingerEnded(cx);
+    this.folds.lingerEnded([...this.saved, ...this.live.rows], cx);
     this.keepAtEnd();
     cx.notify();
-  }
-
-  lingerEnded(cx) {
-    const fresh = endedThinking([...this.saved, ...this.live.rows]).filter((id) => !this.ended.has(id));
-    for (const id of fresh) this.ended.add(id);
-    const ms = this.chosen.thinkingFoldSeconds * 1000;
-    if (!fresh.length || this.chosen.thinking !== "folds" || ms <= 0) return;
-    const lingering = this.lingering;
-    for (const id of fresh) lingering.add(id);
-    cx.timer.after(ms, (cx) => {
-      if (fresh.filter((id) => lingering.delete(id)).length) cx.notify();
-    });
   }
 
   lost(reason, cx) {
@@ -2270,31 +2301,12 @@ export default class Campfire extends View {
     }
   }
 
-  foldable(row) {
-    return row?.kind === "thinking" && row.ms !== undefined && hasText(row);
-  }
-
-  folded(row) {
-    if (!this.foldable(row)) return false;
-    const folds = this.chosen.thinking === "folds" && !this.lingering.has(row.id);
-    return folds !== this.flipped.has(row.id);
-  }
-
-  toggle(id, cx) {
-    const row = this.rows.find((r) => r.id === id);
-    if (!this.foldable(row)) return;
-    if (this.chosen.thinking === "folds" && this.lingering.delete(id)) return cx.notify();
-    if (this.flipped.has(id)) this.flipped.delete(id);
-    else this.flipped.add(id);
-    cx.notify();
-  }
-
   measureKey(row, turns = this.turns) {
     const key = `${row.id}:${row.text.length}${turns.has(row.id) ? ":turn" : ""}`;
     if (row.kind === "user") return `${key}:${this.chosen.bubbleLook}`;
     if (row.kind !== "thinking") return key;
     if (row.ms === undefined) return `${key}:now`;
-    return `${key}:${this.folded(row) ? "folded" : "open"}`;
+    return `${key}:${this.folds.folded(row) ? "folded" : "open"}`;
   }
 
   working() {
@@ -2408,7 +2420,7 @@ export default class Campfire extends View {
     return this.listWidth || COLUMN + 2 * LIST_PADDING;
   }
 
-  wrap(row, prefix = "row", folded = this.folded(row)) {
+  wrap(row, prefix = "row", folded = this.folds.folded(row)) {
     return h_flex().w_full().justify_center().px(LIST_PADDING).py(ROW_GAP / 2)
       .when(this.turns.has(row.id), (el) => el.pt(TURN_GAP - ROW_GAP / 2))
       .child(div().w_full().max_w(COLUMN).child(row.id === WORKING_ID ? drawWorking(this.look) : drawRow(row, prefix, folded, this.look)));
@@ -2421,7 +2433,7 @@ export default class Campfire extends View {
   // herdr-shell materialize.rs SizeObserver (v0.1.20) reports a size only when it changes under the id: a new id asks again.
   measure(row, column, width) {
     const key = this.measureKey(row);
-    const folded = this.folded(row);
+    const folded = this.folds.folded(row);
     const observer = key in this.heights ? "watched" : (this.reports[key]?.round ?? 0);
     return div().id(`measure-${key}`).relative().w(width).flex_none()
       .child(this.wrap(row, "measure", folded))
@@ -2431,8 +2443,8 @@ export default class Campfire extends View {
 
   // Until its new height is known a changed row draws as last measured, so text and height change in one frame.
   placed(row, key) {
-    if (key in this.heights) return { row, folded: this.folded(row), size: this.heights[key] + ROW_GAP };
-    const drawn = this.drawn[row.id] ?? { row, folded: this.folded(row) };
+    if (key in this.heights) return { row, folded: this.folds.folded(row), size: this.heights[key] + ROW_GAP };
+    const drawn = this.drawn[row.id] ?? { row, folded: this.folds.folded(row) };
     return { ...drawn, size: (this.lastHeight[row.id] ?? ESTIMATED_HEIGHT) + ROW_GAP };
   }
 
@@ -2458,7 +2470,7 @@ export default class Campfire extends View {
       .track_focus(this.listFocus).on_key_down((e, cx) => this.listKey(e, cx))
       .when(!ready, (el) => el.invisible())
       .child(v_virtual_list("campfire-rows", items.length, items.map((item) => item.size), (i) => items[i].row.id, (range) => items.slice(range.start, range.end).map((item) => this.item(item)))
-        .track_scroll(this.scroll).on_item_click((id, cx) => this.toggle(id, cx)).size_full())
+        .track_scroll(this.scroll).on_item_click((id, cx) => this.folds.toggle(this.rows.find((r) => r.id === id), cx)).size_full())
       .child(Scrollbar.vertical("campfire-rows").absolute().inset_0());
     if (measured.length) {
       body = body.child(v_flex().id("campfire-measure").absolute().top(0).left(MEASURE_OFFSET).w(width)
