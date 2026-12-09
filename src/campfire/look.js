@@ -43,31 +43,29 @@ export function arrowUp(color) {
 export const stopSquare = (t) => div().flex_none().w(STOP_SQUARE).h(STOP_SQUARE).rounded(2).bg(t.working).loop("opacity", PULSE);
 
 // gpui clips overflow to a rectangle, not to rounded corners: a stripe at a rounded edge draws its two ends as paths.
-export function edgeStripe(color, radius, side = "left") {
+function stripeAt(side, color, radius, endWidth, [top, bottom]) {
+  const placed = (el) => (side === "right" ? el.right(0) : el.left(0)).absolute();
+  const end = (path) => placed(window.paint_path(path.close().build(), color)).w(endWidth).h(radius);
+  return [placed(div()).w(STRIPE).top(radius).bottom(radius).bg(color), end(top).top(0), end(bottom).bottom(0)];
+}
+
+export function cutStripe(color, radius) {
   const inset = radius - Math.sqrt(radius ** 2 - (radius - STRIPE) ** 2);
-  const right = side === "right";
-  const x = (n) => (right ? STRIPE - n : n);
-  const placed = (el) => (right ? el.right(0) : el.left(0)).absolute().w(STRIPE);
-  const end = (path) => placed(window.paint_path(path.close().build(), color)).h(radius);
-  return [
-    placed(div()).top(radius).bottom(radius).bg(color),
-    end(PathBuilder.fill().move_to(x(0), radius).line_to(x(STRIPE), radius).line_to(x(STRIPE), inset).arc_to(radius, radius, 0, false, right, x(0), radius)).top(0),
-    end(PathBuilder.fill().move_to(x(0), 0).line_to(x(STRIPE), 0).line_to(x(STRIPE), radius - inset).arc_to(radius, radius, 0, false, !right, x(0), 0)).bottom(0),
-  ];
+  return stripeAt("left", color, radius, STRIPE, [
+    PathBuilder.fill().move_to(0, radius).line_to(STRIPE, radius).line_to(STRIPE, inset).arc_to(radius, radius, 0, false, false, 0, radius),
+    PathBuilder.fill().move_to(0, 0).line_to(STRIPE, 0).line_to(STRIPE, radius - inset).arc_to(radius, radius, 0, false, true, 0, 0),
+  ]);
 }
 
 // The shape of CSS's `box-shadow: inset` on a rounded box: each end lies between the corner's curve and that curve moved in by the stripe's width.
-export function insetStripe(color, radius, side = "left") {
+export function insetStripe(color, radius, side) {
   const [r, s] = [radius, STRIPE];
   const right = side === "right";
   const x = (n) => (right ? r + s - n : n);
-  const placed = (el) => (right ? el.right(0) : el.left(0)).absolute();
-  const end = (path) => placed(window.paint_path(path.close().build(), color)).w(r + s).h(r);
-  return [
-    placed(div()).w(s).top(r).bottom(r).bg(color),
-    end(PathBuilder.fill().move_to(x(r), 0).arc_to(r, r, 0, false, right, x(0), r).line_to(x(s), r).arc_to(r, r, 0, false, !right, x(r + s), 0)).top(0),
-    end(PathBuilder.fill().move_to(x(0), 0).arc_to(r, r, 0, false, right, x(r), r).line_to(x(r + s), r).arc_to(r, r, 0, false, !right, x(s), 0)).bottom(0),
-  ];
+  return stripeAt(side, color, r, r + s, [
+    PathBuilder.fill().move_to(x(r), 0).arc_to(r, r, 0, false, right, x(0), r).line_to(x(s), r).arc_to(r, r, 0, false, !right, x(r + s), 0),
+    PathBuilder.fill().move_to(x(0), 0).arc_to(r, r, 0, false, right, x(r), r).line_to(x(r + s), r).arc_to(r, r, 0, false, !right, x(s), 0),
+  ]);
 }
 
 export const chevron = (t, open) => div().text_size(10).text_color(t.dim).child(open ? "▾" : "▸");

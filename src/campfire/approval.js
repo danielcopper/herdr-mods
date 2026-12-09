@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { Scrollbar, h_flex, v_flex } from "gpui-base";
 import { APPROVAL_CHOICES, NO_CAPABILITIES, VERBS } from "./conversation.js";
-import { STRIPE, blockedText, cardGround, edgeStripe, pickedLine, statusLine } from "./look.js";
+import { STRIPE, blockedText, cardGround, cutStripe, pickedLine, statusLine } from "./look.js";
 
 export const APPROVAL_TEXT = {
   label: "Anfrage",
@@ -143,7 +143,7 @@ export class Approvals {
       .when(count > 1, (el) => el.child(div().flex_none().font_family(mono).text_size(11.5).text_color(t.dim).child(APPROVAL_TEXT.place(1, count))));
     const box = v_flex().id("campfire-approval").relative().overflow_hidden().w_full().gap(9).pl(14 + STRIPE + 1).pr(14).pt(13).pb(12).rounded(CARD_RADIUS).border(1).border_color(t.border).bg(ground)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
-      .children(edgeStripe(t.blocked, CARD_RADIUS - 1))
+      .children(cutStripe(t.blocked, CARD_RADIUS - 1))
       .child(head)
       .child(div().relative().w_full().child(input).child(Scrollbar.vertical(inputId).absolute().inset_0()))
       .child(div().id("campfire-approval-question").text_size(14).font_medium().line_height("21px").text_color(t.foreground).child(APPROVAL_TEXT.question))

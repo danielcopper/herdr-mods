@@ -3173,32 +3173,26 @@ test("while an answer runs, the field's control is a square in the working colou
   assert.deepEqual([square.with.w, square.with.h, square.with.rounded, square.with.bg, square.with.loop], [[chat.STOP_SQUARE], [chat.STOP_SQUARE], [2], [DARK.working], ["opacity", chat.PULSE]]);
 });
 
-// A stripe at `side` of `box`, whose corners inside its border have `radius`: its two ends drawn inside the corners' curve, its middle between them.
-function assertStripeFollowsCorners(box, radius, color, side) {
+test("an approval's stripe follows the card's rounded corners: its two ends are drawn inside the corners' curve, its middle between them", async () => {
+  const { view } = await liveChat({}, APPROVALS.open);
+  const box = approvalBox(view);
+  const radius = box.with.rounded[0] - box.with.border[0];
   const parts = box.kids.filter((e) => e.with?.absolute && e.with.w?.[0] === chat.STRIPE);
   const ends = parts.filter((e) => e.kind === "path");
   const middle = parts.filter((e) => e.kind !== "path");
-  const other = side === "left" ? "right" : "left";
-  assert.deepEqual([ends.length, middle.length], [2, 1], side);
-  assert.deepEqual([middle[0].with.top, middle[0].with.bottom, middle[0].with[side], middle[0].with[other], middle[0].with.bg], [[radius], [radius], [0], undefined, [color]], side);
-  const centreX = side === "left" ? radius : chat.STRIPE - radius;
-  for (const [end, centre] of [[ends.find((e) => e.with.top), [centreX, radius]], [ends.find((e) => e.with.bottom), [centreX, 0]]]) {
-    assert.deepEqual([end.with[side], end.with[other], end.with.h, end.path.fill, end.paint], [[0], undefined, [radius], true, color], side);
+  assert.deepEqual([ends.length, middle.length], [2, 1]);
+  assert.deepEqual([middle[0].with.top, middle[0].with.bottom, middle[0].with.left, middle[0].with.right, middle[0].with.bg], [[radius], [radius], [0], undefined, [DARK.blocked]]);
+  for (const [end, centre] of [[ends.find((e) => e.with.top), [radius, radius]], [ends.find((e) => e.with.bottom), [radius, 0]]]) {
+    assert.deepEqual([end.with.left, end.with.right, end.with.h, end.path.fill, end.paint], [[0], undefined, [radius], true, DARK.blocked]);
     const segments = segmentsOf(end.path);
     const inside = ([x, y]) => x >= 0 && x <= chat.STRIPE && y >= 0 && y <= radius && (x - centre[0]) ** 2 + (y - centre[1]) ** 2 <= radius ** 2 + 1e-6;
-    assert.ok(segments.every(([a, b]) => inside(a) && inside(b)), `every point inside the corner's curve, ${side}`);
+    assert.ok(segments.every(([a, b]) => inside(a) && inside(b)), "every point inside the corner's curve");
     const arcs = segments.filter(([, , name]) => name === "arc_to");
     assert.equal(arcs.length, 1);
     const [[from, , , args]] = arcs;
     assert.deepEqual([args[0], args[1]], [radius, radius]);
-    assert.deepEqual(arcCentre(from, args).map((n) => Math.round(n * 1000) / 1000), centre, `the end's edge is the corner's own curve, ${side}`);
+    assert.deepEqual(arcCentre(from, args).map((n) => Math.round(n * 1000) / 1000), centre, "the end's edge is the corner's own curve");
   }
-}
-
-test("an approval's stripe follows the card's rounded corners: its two ends are drawn inside the corners' curve, its middle between them", async () => {
-  const { view } = await liveChat({}, APPROVALS.open);
-  const box = approvalBox(view);
-  assertStripeFollowsCorners(box, box.with.rounded[0] - box.with.border[0], DARK.blocked, "left");
 });
 
 test("a bubble's stripe has the shape of an inset shadow on the rounded bubble: its ends run into the corners and thin there, between the corner's curve and that curve moved in by the stripe's width, at the left or with \"bubbleSide\": \"right\" at the right", async () => {
@@ -3212,7 +3206,7 @@ test("a bubble's stripe has the shape of an inset shadow on the rounded bubble: 
     const middle = bubble.kids.filter((e) => e.with?.absolute && e.kind !== "path");
     assert.deepEqual(middle.map((e) => [e.with.w, e.with.top, e.with.bottom, e.with[bubbleSide], e.with[other], e.with.bg]), [[[s], [r], [r], [0], undefined, [DARK["copper-blue"]]]], bubbleSide);
     const ends = bubble.kids.filter((e) => e.with?.absolute && e.kind === "path");
-    // [from, to, the arc's centre or the line] for each part of the ruling's paths, the bottom end in its own box r high.
+    // [from, to, the arc's centre or the line] for each segment of an end, the bottom end in its own box r high.
     const expected = {
       top: [[[r, 0], [0, r], [r, r]], [[0, r], [s, r], "line_to"], [[s, r], [r + s, 0], [r + s, r]]],
       bottom: [[[0, 0], [r, r], [r, 0]], [[r, r], [r + s, r], "line_to"], [[r + s, r], [s, 0], [r + s, 0]]],
