@@ -3151,9 +3151,10 @@ test("the text field is one line with its control beside the text inside its fra
   click(view, cx, "campfire-send");
   await settle();
   assert.deepEqual(posted(host).map(([path, body]) => [path, body.text]), [["/send", SENT_MESSAGE.text]]);
+  const height = send().with.h[0] + 2 * (field().with.py[0] + field().with.border[0]);
   const open = await liveChat({}, APPROVALS.open);
   const locked = byId(open.view.render(), "campfire-field");
-  assert.deepEqual([byId(locked, "campfire-send"), locked.with.min_h], [null, [chat.LOCKED_HEIGHT]], "locked, the field draws no arrow and keeps its height");
+  assert.deepEqual([byId(locked, "campfire-send"), locked.with.min_h], [null, [height]], "locked, the field draws no arrow and keeps its height");
 });
 
 test("while an answer runs, the field's control is a square in the working colour that pulses, in the plain look, in place of the word", async () => {
