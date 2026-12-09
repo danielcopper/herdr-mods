@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/danielcopper/herdr-mods/compare/campfire-v0.1.0...campfire-v0.2.0) (2026-12-09)
+
+
+### Features
+
+* **campfire:** rework the chat's design ([#107](https://github.com/danielcopper/herdr-mods/issues/107)) ([a599214](https://github.com/danielcopper/herdr-mods/commit/a599214d063b6c7c0838c47dacc462628fcdb8c3)), closes [#91](https://github.com/danielcopper/herdr-mods/issues/91)
+
 ## 0.1.0 (2026-12-08)
 
 
