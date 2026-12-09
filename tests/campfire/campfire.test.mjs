@@ -909,7 +909,7 @@ test('with "shown" a thinking stays open once it has ended; with "hidden" none s
 });
 
 test('with "folds" a thinking that ends stays open for three seconds by default or the seconds "thinkingFoldSeconds" gives, then folds; one already ended when the chat loads is folded', async () => {
-  for (const [settingsText, ms] of [[null, 3000], ['{"thinkingFoldSeconds":5}', 5000], ['{"thinking":"folds","thinkingFoldSeconds":1.5}', 1500]]) {
+  for (const [settingsText, ms] of [[null, 3000], ['{"thinkingFoldSeconds":5}', 5000], ['{"thinking":"folds","thinkingFoldSeconds":1.5}', 1500], ['{"thinkingFoldSeconds":60}', 60000]]) {
     const live = await liveChat({ settingsText });
     const { view, cx } = live;
     await polled(live, LIVE_ANSWER.served.writing);
@@ -983,8 +983,10 @@ test("the chat names a problem of its settings file in a line below the conversa
   const name = "~/.config/herdr-app/campfire/settings.json";
   const cases = [
     ['{"thinking":"open"}', `„thinking“ in ${name} ist "open", nicht "shown", "folds" oder "hidden"; es gilt "folds"`],
-    ['{"thinkingFoldSeconds":"3"}', `„thinkingFoldSeconds“ in ${name} ist "3", keine Zahl ab 0; es gilt 3`],
-    ['{"thinkingFoldSeconds":-1}', `„thinkingFoldSeconds“ in ${name} ist -1, keine Zahl ab 0; es gilt 3`],
+    ['{"thinkingFoldSeconds":"3"}', `„thinkingFoldSeconds“ in ${name} ist "3", keine Zahl von 0 bis 60; es gilt 3`],
+    ['{"thinkingFoldSeconds":-1}', `„thinkingFoldSeconds“ in ${name} ist -1, keine Zahl von 0 bis 60; es gilt 3`],
+    ['{"thinkingFoldSeconds":60.5}', `„thinkingFoldSeconds“ in ${name} ist 60.5, keine Zahl von 0 bis 60; es gilt 3`],
+    ['{"thinkingFoldSeconds":1e400}', `„thinkingFoldSeconds“ in ${name} ist Infinity, keine Zahl von 0 bis 60; es gilt 3`],
     ["{", /ist kein gültiges JSON: /],
     ["[]", `${name}: Oben muss ein Objekt stehen`],
     [new Error("permission denied\nmore"), `${name} ließ sich nicht lesen: permission denied`],

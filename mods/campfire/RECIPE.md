@@ -92,8 +92,8 @@ campfire is in beta: what it shows and how it behaves may still change between r
 or `"hidden"` (never shown). Thinking shows only from the moment the helper process started: none from before, after
 `/clear` or `/resume`. Its text needs Claude Code's setting `showThinkingSummaries`.
 
-`thinkingFoldSeconds`: a number from 0, how many seconds a thinking stays open after it ends before it folds, where
-`thinking` is `"folds"`; 0 folds it at once. A click in that time folds it at once.
+`thinkingFoldSeconds`: a number from 0 to 60, how many seconds a thinking stays open after it ends before it folds,
+where `thinking` is `"folds"`; 0 folds it at once. A click in that time folds it at once.
 
 `start`: `"chat"` or `"terminal"`, which of the two a new session's pair shows first. A pair made already keeps what it
 shows; a chat the swap opens shows the chat.
