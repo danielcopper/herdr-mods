@@ -32,8 +32,7 @@ A border marks what the person acts on: the text field, an approval, a floating 
 fills, never borders, so a frame always means that the keyboard or a click goes there.
 
 Motion means the session is alive: the fire, a pulsing dot on a running thinking, step, agent or command and in "Stop"
-while an answer runs, and text while it is written. Nothing else moves, and folding jumps; a still chat is a session
-that is done.
+while an answer runs, and text while it is written. Nothing else moves, and folding jumps.
 
 A bubble's side, its look (a stripe at its outer edge, or the whole bubble tinted) and its tone (copper's blue, violet,
 teal, green or yellow) are settings, as the only colour that is the person's own; orange and red are left out, since
