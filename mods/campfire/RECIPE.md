@@ -34,7 +34,7 @@ campfire is in beta: what it shows and how it behaves may still change between r
 - A thinking as a line: a pulsing dot and "Denkt …" with its text below while it lasts, then "▸ Gedacht" with its
   duration at the right ("9 s"): by default it stays open ("▾") for three seconds after it ends, then folds to that line
   (one that had ended before the chat loaded shows folded), or it stays open as the settings file says, or never shows
-  with "hidden"; a click opens a folded one and folds an open one, one in its three seconds too, and it stays as the
+  with "hidden"; a click opens a folded one and folds an open one, one still open in its delay too, and it stays as the
   click left it. Claude Code sends a thinking's text only where its settings set `showThinkingSummaries` to `true`; a
   thinking without text shows "Denkt …" alone while it lasts, then "Gedacht" with a grey dot in place of the arrow,
   which a click does not open.
@@ -93,7 +93,7 @@ or `"hidden"` (never shown). Thinking shows only from the moment the helper proc
 `/clear` or `/resume`. Its text needs Claude Code's setting `showThinkingSummaries`.
 
 `thinkingFoldSeconds`: a number from 0 to 60, how many seconds a thinking stays open after it ends before it folds,
-where `thinking` is `"folds"`; 0 folds it at once. A click in that time folds it at once.
+where `thinking` is `"folds"`; 0 folds it at once.
 
 `start`: `"chat"` or `"terminal"`, which of the two a new session's pair shows first. A pair made already keeps what it
 shows; a chat the swap opens shows the chat.
