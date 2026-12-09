@@ -749,10 +749,10 @@ export class Field {
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
-    const empty = this.input.value().trim() === "";
+    const sendAction = this.input.value().trim() === "" ? null : (cx) => this.send(LANES.steer, cx);
     const control = stops
       ? iconButton(t, "campfire-stop", stopSquare(t), false, (cx) => this.stop(cx), FIELD_TEXT.stop)
-      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, empty ? null : (cx) => this.send(LANES.steer, cx), FIELD_TEXT.send);
+      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, sendAction, FIELD_TEXT.send);
     const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(8).rounded(10).border(1)
       .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface).when(locked, (el) => el.min_h(LOCKED_HEIGHT))
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
