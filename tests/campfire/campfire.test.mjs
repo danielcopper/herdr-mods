@@ -1286,14 +1286,15 @@ test('the chat names a value of "start" it does not know in its line of settings
   assert.deepEqual(rootOf(written(host)[0]).children[1].children[0], termBlock("p-term", TERM, { hidden: true }));
 });
 
-test("where herdr's layout document cannot be read, the chat says so in a line below the conversation", async () => {
+test("where herdr's layout document cannot be read, the chat says so in a line with the blocked dot below the conversation", async () => {
   const host = fakeHost({ layout: splitBeside(), labels: { [LABEL]: ADDRESS } });
   host.docAnswer = () => ({ error: { message: "no document herdr-app\nmore" } });
   globalThis.__chatHost = host;
   const view = new chat.default();
   view.init(host.copyProps, chatCx());
   await settle();
-  assert.equal(textOf(byId(view.render(), "campfire-pair")), chat.NOTICES.unpaired("no document herdr-app"));
+  const line = byId(view.render(), "campfire-pair");
+  assert.deepEqual([textOf(line), find(line, isDot).with.bg], [chat.NOTICES.unpaired("no document herdr-app"), [DARK.blocked]]);
 });
 
 test("mod.open opens campfire as a popup of one pixel without a frame: the copy that swaps the pair", () => {
