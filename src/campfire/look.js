@@ -1,4 +1,4 @@
-import { div } from "gpui-kit";
+import { PathBuilder, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { COPPER_HUES, copperKey, copperOr, layered, tint } from "../../lib/colors.js";
 
@@ -13,6 +13,8 @@ export const LINE_GAP = 8;
 export const LINE_SIZE = 12;
 export const LINE_UI_SIZE = 12.5;
 export const MEASURE_SIZE = 11.5;
+export const ARROW = 13;
+export const STOP_SQUARE = 9;
 
 const px = (n) => `${n}px`;
 
@@ -30,6 +32,15 @@ export function dot(t, state) {
   if (state === "working") return el.bg(t.working).loop("opacity", PULSE);
   return el.bg(state === "failed" ? t.blocked : t.dim);
 }
+
+export function arrowUp(color) {
+  const at = (n) => Math.round((n * ARROW) / 12 * 100) / 100;
+  const path = PathBuilder.stroke(at(1.9)).move_to(at(6), at(10)).line_to(at(6), at(2.5))
+    .move_to(at(2.8), at(5.6)).line_to(at(6), at(2.4)).line_to(at(9.2), at(5.6)).build();
+  return window.paint_path(path, color).flex_none().w(ARROW).h(ARROW);
+}
+
+export const stopSquare = (t) => div().flex_none().w(STOP_SQUARE).h(STOP_SQUARE).rounded(2).bg(t.working).loop("opacity", PULSE);
 
 export const chevron = (t, open) => div().text_size(10).text_color(t.dim).child(open ? "▾" : "▸");
 

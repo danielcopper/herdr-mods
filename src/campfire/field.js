@@ -3,13 +3,14 @@ import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { NO_CAPABILITIES, VERBS } from "./conversation.js";
 import { freshId } from "./ids.js";
 import { Stopper } from "./stopper.js";
-import { LINE_SIZE, dot, drawLine, statusLine } from "./look.js";
-import { COMPACT_HEIGHT, compactButton } from "../../lib/button.js";
+import { LINE_SIZE, arrowUp, dot, drawLine, statusLine, stopSquare } from "./look.js";
+import { iconButton } from "../../lib/button.js";
 import { REBOUND, enterFallback } from "../../lib/enter.js";
 
 export const FIELD_ROWS = 8;
 export const FIELD_SIZE = 14;
 export const LOCKED_OPACITY = 0.45;
+export const LOCKED_HEIGHT = 44;
 export const FIELD_CONTEXT = "CampfireField";
 export const RECALL_CONTEXT = "CampfireRecall";
 export const FIELD_ACTIONS = {
@@ -372,12 +373,12 @@ export class Field {
     const sends = this.offers(VERBS.send);
     const locked = this.chat.locked();
     const stops = (this.answering || this.stopper.reportsRunning()) && this.offers(VERBS.stop);
+    const empty = this.input.value().trim() === "";
     const control = stops
-      ? compactButton(t, "campfire-stop", FIELD_TEXT.stop, false, (cx) => this.stop(cx), dot(t, "working"))
-      : sends && !locked && compactButton(t, "campfire-send", FIELD_TEXT.send, true, (cx) => this.send(LANES.steer, cx));
-    const foot = h_flex().w_full().min_h(COMPACT_HEIGHT).items_center().justify_end().when(Boolean(control), (el) => el.child(control));
-    const box = v_flex().id("campfire-field").w_full().gap(10).pl(14).pr(10).pt(10).pb(8).rounded(10).border(1)
-      .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface)
+      ? iconButton(t, "campfire-stop", stopSquare(t), false, (cx) => this.stop(cx), FIELD_TEXT.stop)
+      : sends && !locked && iconButton(t, "campfire-send", arrowUp(t.surface), true, empty ? null : (cx) => this.send(LANES.steer, cx), FIELD_TEXT.send);
+    const box = h_flex().id("campfire-field").w_full().items_end().gap(10).pl(14).pr(8).py(8).rounded(10).border(1)
+      .border_color(this.hasKeyboard ? t.input : t.border).bg(t.surface).when(locked, (el) => el.min_h(LOCKED_HEIGHT))
       .key_context(this.recalling() ? `${FIELD_CONTEXT} ${RECALL_CONTEXT}` : FIELD_CONTEXT)
       .map((el) => Object.values(FIELD_ACTIONS).reduce((el, action) => el.on_action(action, (_e, cx) => {
         cx.stop_propagation();
@@ -386,9 +387,10 @@ export class Field {
       // A key a binding takes reaches neither: the field's own (Backspace, arrows) end the Ctrl+X at their release.
       .on_key_down((e, cx) => e.key !== "enter" && this.otherKey(cx))
       .on_key_up((e, cx) => e.key !== "x" && this.otherKey(cx))
-      .child(Textarea.new(this.input).w_full().text_size(FIELD_SIZE).text_color(t.foreground).disabled(locked).when(locked, (el) => el.opacity(LOCKED_OPACITY)))
-      .child(foot);
-    const row = sends ? box : foot;
+      .child(div().flex_1().min_w(0).py(2.5)
+        .child(Textarea.new(this.input).w_full().text_size(FIELD_SIZE).text_color(t.foreground).disabled(locked).when(locked, (el) => el.opacity(LOCKED_OPACITY))))
+      .when(Boolean(control), (el) => el.child(control));
+    const row = sends ? box : h_flex().w_full().justify_end().child(control);
     return h_flex().id("campfire-bottom").w_full().justify_center().px(padding).pt(6).pb(16).flex_none()
       .child(v_flex().w_full().max_w(column).gap(10)
         .children(approvalRows)

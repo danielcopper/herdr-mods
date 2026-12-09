@@ -6878,7 +6878,8 @@ export const unzoomed = (px) => px / (Number(settings()?.zoom) || 1);
 
 // ==== lib/button.js ====
 
-export const COMPACT_HEIGHT = 26;
+export const ICON_BUTTON = 26;
+export const OFF_OPACITY = 0.3;
 
 const clickable = (el, id, action) => el.id(id).rounded(6).text_size(12).cursor_pointer().on_click((_e, cx) => action(cx));
 
@@ -6897,13 +6898,10 @@ export function button(t, id, label, primary, action, { disabled = false } = {})
     .child(label);
 }
 
-export function compactButton(t, id, label, primary, action, mark = null) {
-  return clickable(h_flex(), id, action).flex_none().h(COMPACT_HEIGHT).px(10).gap(7).items_center().font_medium()
-    .bg(primary ? t.foreground : t.raised)
-    .text_color(primary ? t.surface : t.foreground)
-    .hover((s) => s.opacity(0.85))
-    .when(Boolean(mark), (el) => el.child(mark))
-    .child(label);
+export function iconButton(t, id, icon, primary, action, label) {
+  const el = h_flex().flex_none().w(ICON_BUTTON).h(ICON_BUTTON).justify_center().items_center()
+    .bg(primary ? t.foreground : t.raised).accessibility_label(label).child(icon);
+  return action ? clickable(el, id, action).hover((s) => s.opacity(0.85)) : el.id(id).rounded(6).opacity(OFF_OPACITY);
 }
 
 // ==== src/lasso/ui/helpers.js ====

@@ -5,9 +5,10 @@
 // the importing module asks for: View as an empty class, everything else as
 // a function (with `.new` and any other member) that calls the fake host a
 // test puts in globalThis[hostName], and throws when there is none. The
-// global fetch calls that host's fetch too. element, fakeCx and deferred are
-// the fake gpui's elements, a fake cx under herdr's rule for one, and a
-// promise a test settles.
+// global fetch calls that host's fetch too, and each method of the global
+// window (`window.paint_path`) the host's "window.<name>". element, fakeCx
+// and deferred are the fake gpui's elements, a fake cx under herdr's rule
+// for one, and a promise a test settles.
 //
 // The themes are lib/themes/'s, as herdr's theme() gives them.
 
@@ -46,6 +47,13 @@ export function fakeHerdr(hostName) {
     if (!fetch) throw new Error("fetch is not available under node");
     return fetch(...args);
   };
+  globalThis.window = new Proxy({}, {
+    get: (_target, name) => (...args) => {
+      const h = globalThis[hostName]?.[`window.${String(name)}`];
+      if (!h) throw new Error(`window.${String(name)} is not available under node`);
+      return h(...args);
+    },
+  });
   registerHooks({
     resolve(specifier, context, next) {
       if (!STUBBED.has(specifier)) return next(specifier, context);

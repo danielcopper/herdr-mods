@@ -107,6 +107,13 @@ function textarea(host, opts) {
   return area;
 }
 
+// herdr's PathBuilder: each command recorded in order, build() the path with them.
+function pathBuilder(fill, width) {
+  const commands = [];
+  const builder = new Proxy({}, { get: (_t, name) => (name === "build" ? () => ({ fill, width, commands }) : (...args) => (commands.push([name, ...args]), builder)) });
+  return builder;
+}
+
 // The fake herdr: fetch calls wait until a test answers them; terminals() is
 // `terminalList`, agents() `agentList` (none by default), focused() `focus`, props() `copyProps`, theme()
 // `colors`, settings() `{ zoom }`, readTextFile() of the chat's settings
@@ -152,6 +159,9 @@ function fakeHost({ props = SAVED_CONVERSATION.chatProps, terminal = SAVED_CONVE
       return host.settingsText;
     },
     image: (path) => Object.assign(element("image"), { path }),
+    "PathBuilder.fill": () => pathBuilder(true, 0),
+    "PathBuilder.stroke": (width) => pathBuilder(false, width),
+    "window.paint_path": (path, paint) => Object.assign(element("path"), { path, paint }),
     copyProps: props,
     focus,
     zoom,
@@ -696,7 +706,7 @@ test("each draw takes its colors from the theme it draws in: copper-dark, catppu
     host.colors = colors;
     const tree = view.render();
     const drawn = [tree, ...drawnRows(listOf(tree))].flatMap((el) => findAll(el, () => true));
-    const used = drawn.flatMap((e) => ["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]));
+    const used = drawn.flatMap((e) => [...["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]), ...(e.kind === "path" ? [e.paint] : [])]);
     assert.ok(used.length > 0);
     const named = themeColors(colors, name.startsWith("copper"));
     assert.deepEqual(used.filter((c) => !named.has(c)), [], name);
@@ -1950,7 +1960,7 @@ test('while the session works "Stop" stands beside the field in place of "Senden
   const live = await liveChat();
   const { view, cx, host } = live;
   assert.equal(byId(view.render(), "campfire-send"), null);
-  assert.equal(textOf(byId(view.render(), "campfire-stop")), "Stop");
+  assert.deepEqual(byId(view.render(), "campfire-stop").with.accessibility_label, [chat.FIELD_TEXT.stop]);
   click(view, cx, "campfire-stop");
   await settle();
   assert.deepEqual(pressedKeys(host), [["keys", TERM, "esc"]]);
@@ -2947,7 +2957,7 @@ test("a copper theme that lacks any copper color copperColors asks for, even one
   assert.ok(rgbOf(tinted).every((c, i) => c >= Math.min(own[i], ground[i]) && c <= Math.max(own[i], ground[i])), "blue's tint over the surface");
 });
 
-test("only what runs moves: the dot of a running thinking and of \"Stop\" pulse by opacity, the fire burns; a finished thinking, a queued message, the field and the status lines stand still", async () => {
+test("only what runs moves: the dot of a running thinking and the square that stops pulse by opacity, the fire burns; a finished thinking, a queued message, the field and the status lines stand still", async () => {
   const live = await liveChat({}, SENT_MESSAGES.served.queued);
   const { view } = live;
   const moving = (tree) => {
@@ -2956,7 +2966,7 @@ test("only what runs moves: the dot of a running thinking and of \"Stop\" pulse 
   };
   const now = moving(view.render());
   assert.deepEqual(now.map((e) => [e.with.loop, e.with.bg]), [[["opacity", chat.PULSE], [DARK.working]], [["opacity", chat.PULSE], [DARK.working]]]);
-  assert.ok(find(byId(view.render(), "campfire-stop"), (e) => e.with.loop), "the dot in Stop");
+  assert.ok(find(byId(view.render(), "campfire-stop"), (e) => e.with.loop), "the square that stops");
   assert.ok(find(drawnRow(view, "thinking-1"), (e) => e.with.loop), "the running thinking's dot");
   assert.ok(find(drawnRow(view, chat.WORKING_ID), (e) => e.kind === "image"), "the fire");
   await polled(live, SENT_MESSAGES.served.stopped);
@@ -3007,7 +3017,7 @@ test("an answer's text stands in a column up to COLUMN wide, at its size and lin
   assert.deepEqual(rows.filter((r, i) => r.kind === "user" && i > 0 && rows[i - 1].kind !== "user").map((r) => r.id), ["c1", "k1", "k4", "b1"]);
 });
 
-test('the text field has a border, in the theme\'s input color while it has the keyboard, with "Senden" or "Stop" in its foot; while an approval is open its text is dimmed and "Stop" is not', async () => {
+test('the text field has a border, in the theme\'s input color while it has the keyboard, with the arrow that sends or the square that stops inside it; while an approval is open its text is dimmed and the square is not', async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   const field = () => byId(view.render(), "campfire-field");
   assert.deepEqual([field().with.border, field().with.border_color, field().with.bg], [[1], [DARK.border], [DARK.surface]]);
@@ -3016,13 +3026,70 @@ test('the text field has a border, in the theme\'s input color while it has the 
   host.field.loseFocus(cx);
   assert.deepEqual(field().with.border_color, [DARK.border]);
   const send = byId(field(), "campfire-send");
-  assert.deepEqual([send.with.bg, send.with.text_color], [[DARK.foreground], [DARK.surface]]);
+  assert.deepEqual([send.with.bg, find(send, (e) => e.kind === "path").paint], [[DARK.foreground], DARK.surface]);
   const busy = await liveChat({}, SENT_MESSAGES.served.queued);
   assert.deepEqual(byId(byId(busy.view.render(), "campfire-field"), "campfire-stop").with.bg, [DARK.raised]);
   const open = await liveChat({}, APPROVALS.open);
   const locked = byId(open.view.render(), "campfire-field");
   assert.deepEqual([find(locked, (e) => e.kind === "textarea").with.opacity, locked.with.opacity], [[chat.LOCKED_OPACITY], undefined]);
   assert.equal(find(byId(locked, "campfire-stop"), (e) => e.with.opacity), null);
+});
+
+// The segments a path draws, each from the point before it.
+function segmentsOf({ commands }) {
+  const segments = [];
+  let at = null;
+  for (const [name, ...args] of commands) {
+    if (name === "close") continue;
+    const to = args.slice(-2);
+    if (name !== "move_to") segments.push([at, to, name, args]);
+    at = to;
+  }
+  return segments;
+}
+test("the text field is one line with its control beside the text inside its frame, at the bottom right as the text grows: an arrow pointing up in the solid look sends, dimmed and taking no click while the field holds no text", async () => {
+  const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
+  const field = () => byId(view.render(), "campfire-field");
+  const send = () => byId(field(), "campfire-send");
+  assert.equal(field().kind, "h_flex");
+  assert.ok(field().styles.includes("items_end"), "the control stays at the bottom as the text grows");
+  assert.deepEqual([field().kids.length, field().kids.at(-1).with.id, find(field().kids[0], (e) => e.kind === "textarea") !== null], [2, ["campfire-send"], true]);
+  assert.deepEqual([send().with.w, send().with.h, send().with.rounded, send().with.bg], [[26], [26], [6], [DARK.foreground]]);
+  assert.equal(textOf(send()), "");
+  assert.deepEqual(send().with.accessibility_label, [chat.FIELD_TEXT.send]);
+  const arrow = find(send(), (e) => e.kind === "path");
+  assert.deepEqual([arrow.path.fill, arrow.paint, arrow.with.w, arrow.with.h], [false, DARK.surface, [chat.ARROW], [chat.ARROW]]);
+  const segments = segmentsOf(arrow.path);
+  const tip = segments.flatMap(([a, b]) => [a, b]).reduce((top, p) => (p[1] < top[1] ? p : top));
+  assert.equal(tip[0], chat.ARROW / 2, "the tip in the middle, at the top");
+  assert.ok(segments.some(([a, b]) => a[0] === tip[0] && b[0] === tip[0] && Math.max(a[1], b[1]) - tip[1] > chat.ARROW / 2), "a shaft down from the tip");
+  const head = segments.filter(([a, b]) => a[0] !== b[0]).map(([a, b]) => (a[1] > b[1] ? a : b));
+  assert.equal(head.length, 2);
+  assert.ok(head.every((p) => p[1] > tip[1]) && head[0][1] === head[1][1] && head[0][0] + head[1][0] === 2 * tip[0], "two arms down from the tip, one to each side");
+  for (const text of ["", "  \n "]) {
+    host.field.type(text, cx);
+    assert.deepEqual([send().with.opacity, send().with.on_click], [[0.3], undefined], JSON.stringify(text));
+    act(view, cx, chat.FIELD_ACTIONS.send);
+    await settle();
+    assert.deepEqual(posted(host), [], "Enter in an empty field sends nothing");
+  }
+  host.field.type(SENT_MESSAGE.text, cx);
+  assert.equal(send().with.opacity, undefined);
+  click(view, cx, "campfire-send");
+  await settle();
+  assert.deepEqual(posted(host).map(([path, body]) => [path, body.text]), [["/send", SENT_MESSAGE.text]]);
+  const open = await liveChat({}, APPROVALS.open);
+  const locked = byId(open.view.render(), "campfire-field");
+  assert.deepEqual([byId(locked, "campfire-send"), locked.with.min_h], [null, [chat.LOCKED_HEIGHT]], "locked, the field draws no arrow and keeps its height");
+});
+
+test("while an answer runs, the field's control is a square in the working colour that pulses, in the plain look, in place of the word", async () => {
+  const { view } = await liveChat({}, SENT_MESSAGES.served.queued);
+  const stop = byId(byId(view.render(), "campfire-field"), "campfire-stop");
+  assert.deepEqual([stop.with.w, stop.with.h, stop.with.rounded, stop.with.bg, textOf(stop)], [[26], [26], [6], [DARK.raised], ""]);
+  assert.deepEqual(stop.with.accessibility_label, [chat.FIELD_TEXT.stop]);
+  const square = stop.kids[0];
+  assert.deepEqual([square.with.w, square.with.h, square.with.rounded, square.with.bg, square.with.loop], [[chat.STOP_SQUARE], [chat.STOP_SQUARE], [2], [DARK.working], ["opacity", chat.PULSE]]);
 });
 
 test('an approval is a card: its head names it "Anfrage", its tool and its place among several; its command stands in the terminal font; each answer shows its number as a key', async () => {
@@ -3050,7 +3117,7 @@ test("a filled bubble, an approval, a queued message and the text field draw in 
       host.colors = colors;
       const tree = view.render();
       const used = [tree, ...drawnRows(listOf(tree) ?? { render: () => [], count: 0 })].flatMap((el) => findAll(el, () => true))
-        .flatMap((e) => ["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]));
+        .flatMap((e) => [...["bg", "text_color", "border_color"].filter((p) => e.with[p]).map((p) => e.with[p][0]), ...(e.kind === "path" ? [e.paint] : [])]);
       const allowed = themeColors(colors, name.startsWith("copper"));
       assert.deepEqual(used.filter((c) => !allowed.has(c)), [], name);
       assert.ok(used.every((c) => /^#[0-9a-f]{6,8}$/.test(c)), name);
