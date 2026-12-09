@@ -2069,7 +2069,7 @@ test('the square that stops stands in the field also while herdr reports the ter
   assert.equal(byId(view.render(), "campfire-field-problem"), null);
 });
 
-test("Ctrl+Enter stops by the stop button's rule: also while herdr reports the terminal working with no answer running, and sends once it is idle", async () => {
+test("Ctrl+Enter stops by the rule of the square that stops: also while herdr reports the terminal working with no answer running, and sends once it is idle", async () => {
   const { view, cx, host } = await liveChat({}, SENT_MESSAGES.served.stopped);
   host.agentList = [{ address: TERM, status: "working" }];
   host.field.type(SENT_MESSAGE.text, cx);
